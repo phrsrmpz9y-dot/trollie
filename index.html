@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Trollie</title>
+<meta name="description" content="Scan food barcodes and see how processed they are, what's been added and what to buy instead.">
+<meta name="theme-color" content="#F3F1EC" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0B0C0B" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Trollie">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="format-detection" content="telephone=no">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icons/favicon-64.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- SCAN -->
+<section class="tab scan" id="tab-scan" aria-label="Scan">
+  <video id="video" playsinline muted autoplay></video>
+  <div class="camfill" id="camfill"></div>
+  <div class="scan-top">
+    <button class="gbtn dark" id="torchBtn" type="button" aria-label="Torch" hidden><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13.5 2 5 13.2h6L9.8 22 19 10.3h-6.1z"/></svg></button>
+    <span class="spacer"></span>
+    <button class="gbtn dark" id="searchBtn" type="button" aria-label="Search by name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg></button>
+    <button class="gbtn dark" id="typeBtn" type="button" aria-label="Type a barcode"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="3"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M8 14h8"/></svg></button>
+  </div>
+  <div class="finder" id="finder" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+  <p class="hint glass dark" id="hint">Point at a barcode</p>
+  <div class="camoff" id="camoff" hidden>
+    <div class="camoff-card glass">
+      <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M4 11h9l9 31h31" fill="none" stroke="currentColor" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M15 18h44l-5.4 16H19.6z" fill="currentColor" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><circle cx="26" cy="53" r="6" fill="currentColor"/><circle cx="48" cy="53" r="6" fill="currentColor"/></svg>
+      <h2 id="camoffTitle">Scan a barcode</h2>
+      <p id="camoffMsg">Trollie needs your camera to read barcodes.</p>
+      <button class="pill-btn" id="startCam" type="button">Turn on camera</button>
+    </div>
+  </div>
+  <div class="recent glass" id="recentCard" hidden>
+    <div class="grabber"></div>
+    <div class="recent-head"><h2>Recent</h2><button class="link" type="button" data-go="history">See All</button></div>
+    <div id="recentList"></div>
+  </div>
+</section>
+
+<!-- HISTORY -->
+<section class="tab page" id="tab-history" aria-label="History" hidden>
+  <header class="lt-head"><h1>History</h1><button class="link" id="histEdit" type="button" hidden>Edit</button></header>
+  <div id="histBody"></div>
+</section>
+
+<!-- ASK -->
+<section class="tab page ask" id="tab-ask" aria-label="Ask" hidden>
+  <header class="lt-head"><h1>Ask</h1><button class="link" id="askClear" type="button" hidden>Clear</button></header>
+  <div id="askThread"></div>
+  <form class="composer glass" id="askForm">
+    <textarea id="askIn" rows="1" placeholder="Ask about any food or ingredient" aria-label="Your question"></textarea>
+    <button class="send" id="askSend" type="submit" aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+  </form>
+</section>
+
+<!-- SETTINGS -->
+<section class="tab page" id="tab-settings" aria-label="Settings" hidden>
+  <header class="lt-head"><h1>Settings</h1></header>
+  <h2 class="sh">Claude</h2>
+  <div class="list">
+    <label class="row field-row"><span class="row-main">API key</span><input id="keyIn" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="sk-ant-…"></label>
+    <div class="row"><span class="row-main">Model</span>
+      <div class="seg" role="radiogroup" aria-label="Model" id="modelSeg">
+        <button type="button" role="radio" data-model="claude-haiku-5-5">Haiku</button>
+        <button type="button" role="radio" data-model="claude-sonnet-5-5">Sonnet</button>
+      </div>
+    </div>
+    <button class="row" type="button" id="testKey"><span class="row-main tint">Check key</span><span class="row-detail" id="keyStatus"></span></button>
+  </div>
+  <p class="foot">Powers ingredient explanations, Claude's take, label photos and Ask. Haiku costs about a penny a use; Sonnet is more thorough and a few pence. Your key stays on this phone.</p>
+
+  <h2 class="sh">Warn me about</h2>
+  <div class="list" id="prefList"></div>
+
+  <h2 class="sh">Scanning</h2>
+  <div class="list">
+    <label class="row"><span class="row-main">Look up better options automatically</span><input class="switch" type="checkbox" id="autoBetter"></label>
+  </div>
+
+  <h2 class="sh">About</h2>
+  <div class="list">
+    <button class="row" type="button" id="howScore"><span class="row-main">How scores work</span><span class="chev" aria-hidden="true"></span></button>
+    <a class="row" href="https://world.openfoodfacts.org" target="_blank" rel="noopener"><span class="row-main">Product data: Open Food Facts</span><span class="chev" aria-hidden="true"></span></a>
+    <button class="row" type="button" id="clearHist"><span class="row-main danger">Clear history</span></button>
+  </div>
+  <p class="foot">Scores and ratings are a guide built from regulators' decisions and published research, not medical advice. Trollie 1.0</p>
+</section>
+
+<!-- PRODUCT (pushed) -->
+<section class="push page" id="product" aria-label="Product" hidden>
+  <div class="push-bar">
+    <button class="gbtn" id="back" type="button" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 4.5 7.5 12l7.5 7.5"/></svg></button>
+    <span class="push-title" id="pushTitle"></span>
+    <button class="gbtn" id="share" type="button" aria-label="Share"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5v11M8 7.5l4-4 4 4M6.5 11H6a1.5 1.5 0 0 0-1.5 1.5v6A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5v-6A1.5 1.5 0 0 0 18 11h-.5"/></svg></button>
+  </div>
+  <div id="productBody"></div>
+</section>
+
+<nav class="tabbar glass" id="tabbar" aria-label="Sections">
+  <button type="button" data-tab="scan" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M3 8V5.5A2.5 2.5 0 0 1 5.5 3H8M16 3h2.5A2.5 2.5 0 0 1 21 5.5V8M21 16v2.5a2.5 2.5 0 0 1-2.5 2.5H16M8 21H5.5A2.5 2.5 0 0 1 3 18.5V16M7.5 8v8M11 8v8M14 8v8M17 8v8"/></svg><span>Scan</span></button>
+  <button type="button" data-tab="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5"/><path d="M3.5 3.5v5h5M12 7.5V12l3 2"/></svg><span>History</span></button>
+  <button type="button" data-tab="ask"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 11.5a8.5 8.5 0 0 1-12.4 7.6L3.5 20.5l1.4-4.4A8.5 8.5 0 1 1 20.5 11.5z"/></svg><span>Ask</span></button>
+  <button type="button" data-tab="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg><span>Settings</span></button>
+</nav>
+
+<div class="scrim" id="scrim" hidden>
+  <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <div class="grabber"></div>
+    <div id="sheetBody"></div>
+  </div>
+</div>
+<div class="toast glass" id="toast" role="status" aria-live="polite" hidden></div>
+<input type="file" id="photoIn" accept="image/*" capture="environment" hidden>
+
+<script src="vendor/barcode-detector.js"></script>
+<script src="knowledge.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
