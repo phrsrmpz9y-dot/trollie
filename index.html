@@ -15,7 +15,7 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icons/favicon-64.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="styles.css?v=6">
+<link rel="stylesheet" href="styles.css?v=7">
 </head>
 <body>
 
@@ -70,6 +70,7 @@
   <div class="list">
     <label class="row field-row"><span class="row-main">API key</span><input id="keyIn" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="sk-ant-…"></label>
     <button class="row" type="button" id="pasteKey"><span class="row-main tint">Paste key</span></button>
+    <button class="row" type="button" id="copyKey" hidden><span class="row-main tint">Copy key</span><span class="row-detail" style="font-size:15px">for moving it to another copy of Trollie</span></button>
     <div class="row"><span class="row-main">Model</span>
       <div class="seg" role="radiogroup" aria-label="Model" id="modelSeg">
         <button type="button" role="radio" data-model="claude-haiku-5-5">Haiku</button>
@@ -126,7 +127,7 @@
 <input type="file" id="barcodeIn" accept="image/*" capture="environment" hidden>
 
 <script src="vendor/barcode-detector.js"></script>
-<script src="knowledge.js?v=6"></script>
-<script src="app.js?v=6"></script>
+<script src="knowledge.js?v=7"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>

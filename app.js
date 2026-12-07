@@ -793,6 +793,7 @@ async function sendAsk() {
 /* ---------- settings ---------- */
 function renderSettings() {
   $('#keyIn').value = settings.key;
+  $('#copyKey').hidden = !settings.key;
   $$('#modelSeg button').forEach(b => b.setAttribute('aria-checked', String(b.dataset.model === settings.model)));
   $('#keyStatus').textContent = '';
   $('#prefList').innerHTML = Object.entries(LC.PREF_LABELS).map(([k, label]) =>
@@ -805,6 +806,10 @@ $('#modelSeg').addEventListener('click', e => { const b = e.target.closest('[dat
 $('#prefList').addEventListener('change', e => { const c = e.target.closest('[data-pref]'); if (!c) return; settings.prefs[c.dataset.pref] = c.checked; saveSettings(); });
 $('#autoBetter').addEventListener('change', e => { settings.autoBetter = e.target.checked; saveSettings(); });
 $('#liveScan').addEventListener('change', e => { settings.scanMode = e.target.checked ? 'live' : 'photo'; saveSettings(); if (!e.target.checked) { liveThisSession = false; stopCamera(); } });
+$('#copyKey').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(settings.key); toast('Key copied. Now open Trollie and tap Paste key.'); }
+  catch (e) { toast("Couldn't copy. Tap and hold the key field instead."); }
+});
 $('#pasteKey').addEventListener('click', async () => {
   let t = '';
   try { t = (await navigator.clipboard.readText()).trim(); } catch (e) { toast('Tap and hold the key field, then Paste'); $('#keyIn').focus(); return; }
