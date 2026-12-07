@@ -13,7 +13,8 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('trollie.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem('trollie.' + k, JSON.stringify(v)); } catch (e) {} }
 };
-const settings = Object.assign({ key: '', model: 'claude-haiku-5-5', prefs: {}, autoBetter: true }, store.get('settings', {}));
+const STANDALONE = navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+const settings = Object.assign({ key: '', model: 'claude-haiku-5-5', prefs: {}, autoBetter: true, scanMode: STANDALONE ? 'photo' : 'live' }, store.get('settings', {}));
 const saveSettings = () => { if (!DEMO) store.set('settings', settings); };
 let history = DEMO ? [] : store.get('history', []);
 const saveHistory = () => { if (!DEMO) store.set('history', history.slice(0, 80)); };
@@ -136,7 +137,7 @@ function showTab(name) {
   $$('#tabbar button').forEach(b => b.toggleAttribute('aria-current', b.dataset.tab === name));
   $$('#tabbar button[aria-current]').forEach(b => b.setAttribute('aria-current', 'page'));
   document.body.classList.toggle('on-scan', name === 'scan');
-  if (name === 'scan') { renderRecent(); startCamera(); } else pauseScan();
+  if (name === 'scan') { renderRecent(); enterScan(); } else pauseScan();
   if (name === 'history') renderHistory();
   if (name === 'ask') renderAsk();
   if (name === 'settings') renderSettings();
@@ -162,9 +163,62 @@ async function getDetector() {
 }
 function showCamOff(title, msg, retry = true) {
   $('#camoffTitle').textContent = title; $('#camoffMsg').textContent = msg;
-  $('#startCam').hidden = !retry; $('#camoff').hidden = false;
+  $('#startCam').hidden = !retry; $('#startCam').textContent = 'Try again'; $('#startCam').dataset.mode = 'live'; $('#liveLink').hidden = true; $('#camoff').hidden = false;
   $('#hint').hidden = true; $('#finder').hidden = true;
 }
+/* Photo mode: the iPhone's own camera takes a picture of the barcode, which never needs a permission prompt. */
+let liveThisSession = false;
+async function enterScan() {
+  if (DEMO) return;
+  if (S.stream) { resumeScan(); return; }
+  if (settings.scanMode === 'photo' && !liveThisSession) { showPhotoMode(); return; }
+  startCamera();
+}
+function showPhotoMode() {
+  $('#camoffTitle').textContent = 'Scan a barcode';
+  $('#camoffMsg').textContent = 'Take a photo of the barcode. It works from a little way off, and no permission is needed.';
+  $('#startCam').hidden = false; $('#startCam').textContent = 'Scan barcode'; $('#startCam').dataset.mode = 'photo';
+  $('#liveLink').hidden = false;
+  $('#camoff').hidden = false; $('#hint').hidden = true; $('#finder').hidden = true;
+}
+async function loadImg(file) {
+  const url = URL.createObjectURL(file);
+  try { return await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; }); }
+  finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
+}
+async function decodePhoto(file) {
+  const det = await getDetector();
+  const img = await loadImg(file);
+  const W = img.naturalWidth, H = img.naturalHeight;
+  const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
+  const tries = [
+    { sx: 0, sy: 0, sw: W, sh: H, max: 1800, rot: 0 },
+    { sx: W * 0.2, sy: H * 0.25, sw: W * 0.6, sh: H * 0.5, max: 1800, rot: 0 },
+    { sx: W * 0.1, sy: H * 0.1, sw: W * 0.8, sh: H * 0.8, max: 2400, rot: 0 },
+    { sx: 0, sy: 0, sw: W, sh: H, max: 1800, rot: 90 }
+  ];
+  for (const t of tries) {
+    const k = Math.min(1, t.max / Math.max(t.sw, t.sh));
+    const w = Math.round(t.sw * k), h = Math.round(t.sh * k);
+    if (t.rot) { c.width = h; c.height = w; g.save(); g.translate(h, 0); g.rotate(Math.PI / 2); g.drawImage(img, t.sx, t.sy, t.sw, t.sh, 0, 0, w, h); g.restore(); }
+    else { c.width = w; c.height = h; g.drawImage(img, t.sx, t.sy, t.sw, t.sh, 0, 0, w, h); }
+    try { const r = await det.detect(c); const code = r.map(b => b.rawValue).find(validCode); if (code) return code; } catch (e) {}
+  }
+  return null;
+}
+$('#barcodeIn').addEventListener('change', async e => {
+  const f = e.target.files && e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  $('#startCam').disabled = true; $('#startCam').textContent = 'Reading…';
+  try {
+    const code = await decodePhoto(f);
+    if (code) openCode(code);
+    else toast("Couldn't read a barcode there. Try again a bit closer, or type the number.");
+  } catch (err) { toast("Couldn't read that photo"); }
+  $('#startCam').disabled = false; $('#startCam').textContent = 'Scan barcode';
+});
+$('#liveLink').addEventListener('click', () => { liveThisSession = true; $('#liveLink').hidden = true; startCamera(); });
+
 async function startCamera() {
   if (DEMO) return;
   if (S.stream) { resumeScan(); return; }
@@ -232,15 +286,19 @@ function found(code) {
   if (navigator.vibrate) navigator.vibrate(25);
   openCode(code);
 }
-$('#startCam').addEventListener('click', () => { S.stream = null; startCamera(); });
+$('#startCam').addEventListener('click', () => {
+  if ($('#startCam').dataset.mode === 'photo') { $('#barcodeIn').click(); return; }
+  S.stream = null; startCamera();
+});
 $('#torchBtn').addEventListener('click', () => {
   if (!S.track) return; S.torch = !S.torch;
   S.track.applyConstraints({ advanced: [{ torch: S.torch }] }).catch(() => {});
   $('#torchBtn').classList.toggle('on', S.torch);
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) stopCamera();
-  else if (currentTab === 'scan' && !productOpen()) startCamera();
+  if (document.hidden) { pauseScan(); return; }
+  if (S.track && S.track.readyState === 'ended') { S.stream = null; S.track = null; }
+  if (currentTab === 'scan' && !productOpen() && $('#scrim').hidden) enterScan();
 });
 
 /* ---------- sheets ---------- */
@@ -729,11 +787,19 @@ function renderSettings() {
   $('#prefList').innerHTML = Object.entries(LC.PREF_LABELS).map(([k, label]) =>
     `<label class="row"><span class="row-main">${esc(label)}</span><input class="switch" type="checkbox" data-pref="${k}" ${settings.prefs[k] ? 'checked' : ''}></label>`).join('');
   $('#autoBetter').checked = !!settings.autoBetter;
+  $('#liveScan').checked = settings.scanMode === 'live';
 }
 $('#keyIn').addEventListener('change', () => { settings.key = $('#keyIn').value.trim(); saveSettings(); $('#keyStatus').textContent = settings.key ? 'Saved' : ''; });
 $('#modelSeg').addEventListener('click', e => { const b = e.target.closest('[data-model]'); if (!b) return; settings.model = b.dataset.model; saveSettings(); renderSettings(); });
 $('#prefList').addEventListener('change', e => { const c = e.target.closest('[data-pref]'); if (!c) return; settings.prefs[c.dataset.pref] = c.checked; saveSettings(); });
 $('#autoBetter').addEventListener('change', e => { settings.autoBetter = e.target.checked; saveSettings(); });
+$('#liveScan').addEventListener('change', e => { settings.scanMode = e.target.checked ? 'live' : 'photo'; saveSettings(); if (!e.target.checked) { liveThisSession = false; stopCamera(); } });
+$('#pasteKey').addEventListener('click', async () => {
+  let t = '';
+  try { t = (await navigator.clipboard.readText()).trim(); } catch (e) { toast('Tap and hold the key field, then Paste'); $('#keyIn').focus(); return; }
+  if (!/^sk-ant-/.test(t)) { toast("That doesn't look like an Anthropic key"); return; }
+  settings.key = t; saveSettings(); $('#keyIn').value = t; $('#testKey').click();
+});
 $('#testKey').addEventListener('click', async () => {
   settings.key = $('#keyIn').value.trim(); saveSettings();
   const st = $('#keyStatus'); st.innerHTML = spinner;
@@ -755,7 +821,7 @@ $('#howScore').addEventListener('click', () => {
 
 /* ---------- start ---------- */
 if ('serviceWorker' in navigator && location.protocol === 'https:' && !DEMO) navigator.serviceWorker.register('sw.js').catch(() => {});
-window.addEventListener('pageshow', () => { if (currentTab === 'scan' && !productOpen() && !document.hidden) startCamera(); });
+window.addEventListener('pageshow', () => { if (currentTab === 'scan' && !productOpen() && !document.hidden) enterScan(); });
 
 /* demo screens (only with #demo… in the address, for previews) */
 function demo() {

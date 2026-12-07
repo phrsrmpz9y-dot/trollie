@@ -1,5 +1,5 @@
 /* Trollie service worker: the app opens offline; code updates arrive on the next launch. */
-const CACHE = 'trollie-v4';
+const CACHE = 'trollie-v5';
 const SHELL = ['./', './index.html', './styles.css', './app.js', './knowledge.js', './manifest.webmanifest',
   './vendor/barcode-detector.js', './vendor/zxing_reader.wasm', './icons/apple-touch-icon.png', './icons/icon-192.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });

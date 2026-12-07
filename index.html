@@ -15,7 +15,7 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icons/favicon-64.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="styles.css?v=4">
+<link rel="stylesheet" href="styles.css?v=5">
 </head>
 <body>
 
@@ -37,6 +37,7 @@
       <h2 id="camoffTitle">Scan a barcode</h2>
       <p id="camoffMsg">Trollie needs your camera to read barcodes.</p>
       <button class="pill-btn" id="startCam" type="button">Turn on camera</button>
+      <button class="link" id="liveLink" type="button" hidden style="color:rgba(255,255,255,.8);font-size:15px">Use live camera instead</button>
     </div>
   </div>
   <div class="recent glass" id="recentCard" hidden>
@@ -68,6 +69,7 @@
   <h2 class="sh">Claude</h2>
   <div class="list">
     <label class="row field-row"><span class="row-main">API key</span><input id="keyIn" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="sk-ant-…"></label>
+    <button class="row" type="button" id="pasteKey"><span class="row-main tint">Paste key</span></button>
     <div class="row"><span class="row-main">Model</span>
       <div class="seg" role="radiogroup" aria-label="Model" id="modelSeg">
         <button type="button" role="radio" data-model="claude-haiku-5-5">Haiku</button>
@@ -84,6 +86,7 @@
   <h2 class="sh">Scanning</h2>
   <div class="list">
     <label class="row"><span class="row-main">Look up better options automatically</span><input class="switch" type="checkbox" id="autoBetter"></label>
+    <label class="row"><span class="row-main"><span class="t">Live camera scanning</span><span class="s" style="white-space:normal">Faster, but the home-screen app asks for the camera each time you open it</span></span><input class="switch" type="checkbox" id="liveScan"></label>
   </div>
 
   <h2 class="sh">About</h2>
@@ -120,9 +123,10 @@
 </div>
 <div class="toast glass" id="toast" role="status" aria-live="polite" hidden></div>
 <input type="file" id="photoIn" accept="image/*" capture="environment" hidden>
+<input type="file" id="barcodeIn" accept="image/*" capture="environment" hidden>
 
 <script src="vendor/barcode-detector.js"></script>
-<script src="knowledge.js?v=4"></script>
-<script src="app.js?v=4"></script>
+<script src="knowledge.js?v=5"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>
