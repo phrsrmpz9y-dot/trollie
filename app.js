@@ -128,6 +128,16 @@ const claudeErr = e => ({
   net: "Couldn't reach Claude. Check your connection."
 }[e.message] || 'Something went wrong: ' + e.message);
 
+/* ---------- status bar colour ---------- */
+// iOS 26 colours the status bar from the page background, so match it to whatever is at the top of the screen.
+const themeMeta = (() => { $$('meta[name="theme-color"]').forEach(m => m.remove()); const m = document.createElement('meta'); m.name = 'theme-color'; document.head.appendChild(m); return m; })();
+function syncChrome() {
+  const camera = currentTab === 'scan' && $('#product').hidden;
+  const bg = camera ? '#0B0B0A' : getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#F3F1EC';
+  document.documentElement.style.backgroundColor = bg; document.body.style.backgroundColor = bg; themeMeta.content = bg;
+}
+if (window.matchMedia) matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => syncChrome());
+
 /* ---------- tabs ---------- */
 let currentTab = 'scan';
 function showTab(name) {
@@ -142,6 +152,7 @@ function showTab(name) {
   if (name === 'ask') renderAsk();
   if (name === 'settings') renderSettings();
   window.scrollTo(0, 0);
+  syncChrome();
 }
 $('#tabbar').addEventListener('click', e => { const b = e.target.closest('button[data-tab]'); if (b) showTab(b.dataset.tab); });
 document.addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (b) showTab(b.dataset.go); });
@@ -359,11 +370,11 @@ function showProductShell() {
   const pv = $('#product');
   if (pv.hidden) { pv.hidden = false; pv.classList.remove('leaving'); }
   document.body.classList.remove('on-scan');
-  pauseScan();
+  pauseScan(); syncChrome();
 }
 function closeProduct(instant) {
   const pv = $('#product'); stack = [];
-  const done = () => { pv.hidden = true; pv.classList.remove('leaving'); $('#productBody').innerHTML = ''; document.body.classList.toggle('on-scan', currentTab === 'scan'); if (currentTab === 'scan') { renderRecent(); resumeScan(); } };
+  const done = () => { pv.hidden = true; pv.classList.remove('leaving'); $('#productBody').innerHTML = ''; document.body.classList.toggle('on-scan', currentTab === 'scan'); syncChrome(); if (currentTab === 'scan') { renderRecent(); resumeScan(); } };
   if (instant) done(); else { pv.classList.add('leaving'); setTimeout(done, 230); }
 }
 $('#back').addEventListener('click', () => {
@@ -835,6 +846,7 @@ function demo() {
   history = [{ P, at: Date.now() - 120000 }, { P: Y, at: Date.now() - 26 * 3600e3 }];
   settings.autoBetter = false;
   if (DEMO === 'demo-scan') { showTab('scan'); return; }
+  if (DEMO === 'demo-photo') { showTab('scan'); showPhotoMode(); return; }
   if (DEMO === 'demo-history') { showTab('history'); return; }
   if (DEMO === 'demo-settings') { showTab('settings'); return; }
   if (DEMO === 'demo-ask') { thread = [{ role: 'user', content: 'Are seed oils really bad for you?' }, { role: 'assistant', content: 'Probably not, for most people.\n\n- **The worry**: they are high in omega-6 fats and are refined with heat and solvents.\n- **The evidence**: large trials find that swapping butter for them tends to *lower* heart risk.\n\nThe real issue is that they turn up mostly in ultra-processed food.' }]; showTab('ask'); return; }
