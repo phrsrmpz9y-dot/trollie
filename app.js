@@ -75,13 +75,29 @@ async function fetchProduct(code) {
   }
   return null;
 }
+// Search runs on Open Food Facts' search service (the older search endpoints are switched off).
+const SAL = 'https://search.openfoodfacts.org/search';
+const SFIELDS = 'code,product_name,product_name_en,generic_name,generic_name_en,brands,quantity,image_front_small_url,ingredients_text,ingredients_text_en,additives,nova_group,nutriscore_grade,nutriments,categories,labels,allergens,traces,ingredients_analysis_tags';
+const fromSearch = h => ({
+  code: h.code, product_name: h.product_name, product_name_en: h.product_name_en, generic_name: h.generic_name, generic_name_en: h.generic_name_en,
+  brands: (h.brands || []).map(b => String(b).replace(/^\w\w:/, '')).join(', '), quantity: h.quantity, image_front_small_url: h.image_front_small_url,
+  ingredients_text: h.ingredients_text, ingredients_text_en: h.ingredients_text_en, additives_tags: h.additives || [], nova_group: h.nova_group,
+  nutriscore_grade: h.nutriscore_grade, nutriments: h.nutriments || {}, categories_hierarchy: h.categories || [], labels_tags: h.labels || [],
+  allergens_tags: h.allergens || [], traces_tags: h.traces || [], ingredients_analysis_tags: h.ingredients_analysis_tags || []
+});
+async function sal(q, size, sort) {
+  const j = await getJSON(`${SAL}?q=${encodeURIComponent(q)}&page_size=${size}${sort ? '&sort_by=' + sort : ''}&fields=${SFIELDS}`, 20000);
+  if (j.errors && j.errors.length) throw new Error('http 400');
+  return (j.hits || []).map(fromSearch);
+}
 async function searchProducts(q) {
-  const j = await getJSON(`${OFF}/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=30&fields=${FIELDS}&tagtype_0=countries&tag_contains_0=contains&tag_0=united-kingdom`, 25000);
-  return j.products || [];
+  const clean = q.replace(/["':()\[\]{}^~*?\\/!+-]/g, ' ').trim();
+  if (!clean) return [];
+  const uk = await sal(`${clean} AND countries:"en:united-kingdom"`, 30);
+  return uk.length ? uk : sal(clean, 30);
 }
 async function categoryProducts(cat) {
-  const j = await getJSON(`${OFF}/api/v2/search?categories_tags=${encodeURIComponent(cat)}&countries_tags=en:united-kingdom&page_size=50&sort_by=unique_scans_n&fields=${FIELDS}`, 25000);
-  return j.products || [];
+  return sal(`categories:"${cat.replace(/"/g, '')}" AND countries:"en:united-kingdom"`, 50, '-unique_scans_n');
 }
 
 /* ---------- Claude ---------- */
