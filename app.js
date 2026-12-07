@@ -78,9 +78,10 @@ async function fetchProduct(code) {
 // Search runs on Open Food Facts' search service (the older search endpoints are switched off).
 const SAL = 'https://search.openfoodfacts.org/search';
 const SFIELDS = 'code,product_name,product_name_en,generic_name,generic_name_en,brands,quantity,image_front_small_url,ingredients_text,ingredients_text_en,additives,nova_group,nutriscore_grade,nutriments,categories,labels,allergens,traces,ingredients_analysis_tags';
+const prettyBrand = b => { let s = String(b).replace(/^\w\w:/, ''); if (s === s.toLowerCase()) s = s.replace(/-s$/, "'s").replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase()); return s; };
 const fromSearch = h => ({
   code: h.code, product_name: h.product_name, product_name_en: h.product_name_en, generic_name: h.generic_name, generic_name_en: h.generic_name_en,
-  brands: (h.brands || []).map(b => String(b).replace(/^\w\w:/, '')).join(', '), quantity: h.quantity, image_front_small_url: h.image_front_small_url,
+  brands: (h.brands || []).map(prettyBrand).join(', '), quantity: h.quantity, image_front_small_url: h.image_front_small_url,
   ingredients_text: h.ingredients_text, ingredients_text_en: h.ingredients_text_en, additives_tags: h.additives || [], nova_group: h.nova_group,
   nutriscore_grade: h.nutriscore_grade, nutriments: h.nutriments || {}, categories_hierarchy: h.categories || [], labels_tags: h.labels || [],
   allergens_tags: h.allergens || [], traces_tags: h.traces || [], ingredients_analysis_tags: h.ingredients_analysis_tags || []
@@ -506,7 +507,8 @@ async function loadBetter(P, res) {
       let prods = betterMem[cat];
       if (!prods) { prods = await categoryProducts(cat); betterMem[cat] = prods; }
       const seen = new Set();
-      const scored = prods.filter(p => p.code !== P.code && (p.ingredients_text || p.ingredients_text_en) && (p.product_name || p.product_name_en))
+      const full = p => p.nutriments && p.nutriments['sugars_100g'] != null && p.nutriments['saturated-fat_100g'] != null;
+      const scored = prods.filter(p => p.code !== P.code && (p.ingredients_text || p.ingredients_text_en) && (p.product_name || p.product_name_en) && (full(p) || !(P.n && P.n['sugars_100g'] != null)))
         .map(p => { const Q = LC.normalise(p); return { P: Q, res: LC.analyse(Q, settings.prefs) }; })
         .filter(x => x.res.score >= res.score + 8 && !seen.has(x.P.name + x.P.brand) && seen.add(x.P.name + x.P.brand))
         .sort((a, b) => b.res.score - a.res.score);
