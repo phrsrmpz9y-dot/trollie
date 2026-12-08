@@ -3,7 +3,8 @@
 Scan a food barcode and see how processed it is, what's been added, and what to buy instead.
 
 - **Scan** any UK product with the iPhone camera, type the barcode, or search by name. Product data comes from [Open Food Facts](https://world.openfoodfacts.org).
-- **Score out of 100**, printed like a till receipt: additives by risk level, ingredients made in unusual ways, UK traffic-light nutrition and processing level.
+- **Score out of 100**, printed like a till receipt. Ultra-processing and seed oils cost the most, then additives by risk level, ingredients made in unusual ways and UK traffic-light nutrition.
+- **Vapes, nicotine pouches, snus and tobacco** get a risk level instead of a score, with strength, contents, known effects and UK law. Found through [Open Products Facts](https://world.openproductsfacts.org), a label photo, or by picking the type.
 - **Tap any ingredient or additive** to see what it is, how it's made and its possible effects.
 - **Better options** from the same category, ranked by score.
 - **Claude** (with your own Anthropic API key, stored only on your phone) writes a take on any product, explains ingredients, reads label photos for products that aren't in the database, and answers questions in the Ask tab.
@@ -20,6 +21,7 @@ Scan a food barcode and see how processed it is, what's been added, and what to 
 
 - `index.html`, `styles.css`, `app.js`: the app
 - `knowledge.js`: the additive table, ingredient library and scoring
+- `nicotine.js`: the vape, pouch, snus and tobacco library and risk levels
 - `vendor/`: the barcode reader ([barcode-detector](https://github.com/Sec-ant/barcode-detector), zxing-wasm)
 - `sw.js`, `manifest.webmanifest`, `icons/`: home-screen and offline support
 

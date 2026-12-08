@@ -1,7 +1,7 @@
 /* Trollie app */
 (() => {
 'use strict';
-const LC = window.LC;
+const LC = window.LC, NIC = window.NIC;
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -50,7 +50,7 @@ function stamp(ts) {
 
 /* ---------- Open Food Facts ---------- */
 const OFF = 'https://world.openfoodfacts.org';
-const FIELDS = 'code,product_name,product_name_en,generic_name,generic_name_en,brands,quantity,image_front_small_url,image_front_url,ingredients_text,ingredients_text_en,additives_tags,nova_group,nutriscore_grade,nutriments,categories_hierarchy,categories_tags,labels_tags,allergens_tags,traces_tags,ingredients_analysis_tags';
+const FIELDS = 'code,product_name,product_name_en,generic_name,generic_name_en,brands,quantity,image_front_small_url,image_front_url,ingredients_text,ingredients_text_en,additives_tags,nova_group,nutriscore_grade,nutriments,categories_hierarchy,categories_tags,labels_tags,allergens_tags,traces_tags,ingredients_analysis_tags,ingredients_tags';
 async function getJSON(url, ms = 15000) {
   const ac = new AbortController(); const t = setTimeout(() => ac.abort(), ms);
   try {
@@ -75,6 +75,22 @@ async function fetchProduct(code) {
     if (j && j.status === 1 && j.product) { j.product.code = j.product.code || c; return j.product; }
   }
   return null;
+}
+// Open Products Facts is the same project's database for things that aren't food. It's a bonus, so a failure here just means "not found".
+const OPF = 'https://world.openproductsfacts.org';
+async function fetchGeneral(code) {
+  try {
+    const j = await getJSON(`${OPF}/api/v2/product/${code}.json?fields=${FIELDS}`, 8000);
+    if (j && j.status === 1 && j.product) { j.product.code = j.product.code || code; return j.product; }
+  } catch (e) {}
+  return null;
+}
+function nicProduct(raw, type, d) { const P = LC.normalise(raw); delete P.seedTag; return NIC.make(P, type, d); }
+/* One summary for every list: the food score, a nicotine risk level, or not enough to go on */
+function badge(P) {
+  if (P.nic) { const a = NIC.assess(P); return { g: a.lv.g, tile: '!', v: a.lv.v, ok: true }; }
+  const res = LC.analyse(P, settings.prefs), g = gradeOf(res.score);
+  return res.judged ? { g: g.g, tile: res.score, v: g.v, ok: true } : { g: -1, tile: '?', v: 'Not enough info', ok: false };
 }
 // Search runs on Open Food Facts' search service (the older search endpoints are switched off).
 const SAL = 'https://search.openfoodfacts.org/search';
@@ -103,7 +119,8 @@ async function categoryProducts(cat) {
 }
 
 /* ---------- Claude ---------- */
-const SYSTEM = "You are the food analyst inside Trollie, a UK food-scanning app. You are a food scientist and nutritionist. Be accurate, specific and evidence-based. Say how strong the evidence is, separate established findings from weak or contested ones, and never scaremonger. Use British English, plain words and short sentences.";
+const SYSTEM = "You are the food analyst inside Trollie, a UK food-scanning app. You are a food scientist and nutritionist. Be accurate, specific and evidence-based. Say how strong the evidence is, separate established findings from weak or contested ones, and never scaremonger. Use British English, plain words and short sentences. The user avoids ultra-processed food, additives and seed oils as a personal choice, so any product you suggest should fit that, but stay honest about what the evidence shows.";
+const NIC_SYSTEM = "You are the product analyst inside Trollie, a UK scanning app, explaining vapes, nicotine pouches, snus and tobacco to an adult. Be accurate and evidence-based, say how strong the evidence is, and neither scaremonger nor promote. Never recommend a nicotine or tobacco product, brand or flavour. Use British English, plain words and short sentences.";
 async function claude({ messages, system = SYSTEM, max = 900 }) {
   if (!settings.key) throw new Error('nokey');
   let r;
@@ -357,10 +374,10 @@ function openSearch() {
     } catch (err) { out.innerHTML = `<div class="empty">${esc(offErr(err))}</div>`; }
   });
 }
+const tileHTML = (b, style = '') => `<span class="tile ${b.ok ? 's' + b.g : ''}" style="${b.ok ? '' : 'background:var(--fill);color:var(--label2);'}${style}">${b.tile}</span>`;
 function productRow(P, res, attrs) {
-  const g = gradeOf(res.score);
-  const has = res.count || res.nut.length;
-  return `<button class="row lead" type="button" ${attrs}><span class="tile ${has ? 's' + g.g : ''}" style="${has ? '' : 'background:var(--fill);color:var(--label2)'}">${has ? res.score : '?'}</span><span class="row-main"><span class="t">${esc(P.name)}</span><span class="s">${esc([P.brand, has ? g.v : 'Not enough info'].filter(Boolean).join(' · '))}</span></span><span class="chev"></span></button>`;
+  const b = badge(P);
+  return `<button class="row lead" type="button" ${attrs}>${tileHTML(b)}<span class="row-main"><span class="t">${esc(P.name)}</span><span class="s">${esc([P.brand, b.v].filter(Boolean).join(' · '))}</span></span><span class="chev"></span></button>`;
 }
 
 /* ---------- product view ---------- */
@@ -392,8 +409,13 @@ async function openCode(code) {
   try {
     const raw = await fetchProduct(code);
     if (!productOpen()) return;
-    if (!raw) { stack.pop(); renderNotFound(code); return; }
-    openProduct(LC.normalise(raw), true);
+    const type = raw && NIC.classify(raw, false);
+    if (raw && !type) { openProduct(LC.normalise(raw), true); return; }
+    const gen = raw ? null : await fetchGeneral(code);
+    if (!productOpen() || !stack.length || stack[stack.length - 1].code !== code) return;
+    const gtype = type || (gen && NIC.classify(gen, true));
+    if (gtype) { openProduct(nicProduct(Object.assign(raw || gen, { src: raw ? 'off' : 'opf' }), gtype), true); return; }
+    stack.pop(); renderNotFound(code, gen && (gen.product_name_en || gen.product_name));
   } catch (e) {
     if (!productOpen()) return;
     stack.pop();
@@ -417,24 +439,27 @@ function addHistory(P, at) {
   saveHistory();
 }
 
-function renderNotFound(code) {
+function renderNotFound(code, other) {
   showProductShell();
   $('#pushTitle').textContent = 'Not found';
   $('#productBody').innerHTML = `
-    <div class="empty" style="padding-top:60px">${ICON_TROLLEY.replace('<svg', '<svg style="color:var(--brass)"')}<h2>Not in the database yet</h2><p>${esc(code)} isn't in Open Food Facts. You can still score it from the label.</p></div>
+    <div class="empty" style="padding-top:60px">${ICON_TROLLEY.replace('<svg', '<svg style="color:var(--brass)"')}<h2>${other ? 'Not a food' : 'Not in the database yet'}</h2><p>${other ? `The database lists this as “${esc(other)}”, which isn't food. If that's wrong, use the label.` : `${esc(code)} isn't listed. You can still check it from the label.`}</p></div>
     <div class="list">
-      <button class="row lead" type="button" id="nfPhoto"><span class="tile" style="background:var(--tint)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.5"/></svg></span><span class="row-main"><span class="t">Photograph the label</span><span class="s">Claude reads the ingredients and nutrition</span></span><span class="chev"></span></button>
+      <button class="row lead" type="button" id="nfPhoto"><span class="tile" style="background:var(--tint)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.5"/></svg></span><span class="row-main"><span class="t">Photograph the label</span><span class="s">Food, vapes, pouches or tobacco</span></span><span class="chev"></span></button>
       <button class="row lead" type="button" id="nfType"><span class="tile" style="background:var(--fill);color:var(--label)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></span><span class="row-main"><span class="t">Type the ingredients</span><span class="s">Scored right here on your phone</span></span><span class="chev"></span></button>
+      <button class="row lead" type="button" id="nfNic"><span class="tile" style="background:var(--fill);color:var(--label)">!</span><span class="row-main"><span class="t">It's a vape, pouch or tobacco</span><span class="s">Pick the type and strength</span></span><span class="chev"></span></button>
     </div>
     <p class="prod-foot">Help everyone else: <a href="https://world.openfoodfacts.org/cgi/product.pl?type=add&code=${encodeURIComponent(code)}" target="_blank" rel="noopener">add this product to Open Food Facts</a>.</p>`;
   $('#nfPhoto').onclick = () => startPhoto(code);
   $('#nfType').onclick = () => typeIngredients(code);
+  $('#nfNic').onclick = () => pickNicotine(code);
 }
 
 function renderProduct(P, at, fromStack) {
+  if (P.nic) { renderNicotine(P, at); return; }
   const res = LC.analyse(P, settings.prefs);
   const g = gradeOf(res.score);
-  const scored = res.count || res.nut.length;
+  const scored = res.judged;
   $('#pushTitle').textContent = P.name;
   if (!fromStack) $('#product').scrollTop = 0; else $('#product').scrollTop = 0;
   const hits = res.hits, top = hits.slice(0, 5), rest = hits.slice(5);
@@ -447,7 +472,8 @@ function renderProduct(P, at, fromStack) {
   const goods = res.goods.filter(x => x.p > 0).map(x => `<div class="line"><span>${esc(x.label)}</span><span class="pts good">+${x.p}</span></div>`).join('');
   const caps = [
     ...res.warn.map(w => `<span class="cap bad">${esc(w)}</span>`),
-    res.proc ? `<span class="cap ${res.proc === 'Ultra-processed' ? 'warn' : ''}">${esc(res.proc)}</span>` : '',
+    res.proc ? `<span class="cap ${res.ultra ? 'bad' : res.proc === 'Processed' ? 'warn' : ''}">${esc(res.proc)}</span>` : '',
+    res.seed ? '<span class="cap bad">Seed oil</span>' : '',
     P.ns ? `<span class="cap">Nutri-Score ${P.ns.toUpperCase()}</span>` : ''
   ].join('');
 
@@ -468,7 +494,7 @@ function renderProduct(P, at, fromStack) {
     <div class="total"><div class="num"><b class="c${g.g}">${res.score}</b><span>/100</span></div><span class="verdict s${g.g}">${esc(g.v)}</span></div>
     <p class="sub-verdict">${esc(g.sub)}</p>
     ${caps ? `<div class="caps">${caps}</div>` : ''}`
-    : `<div class="dash"></div><p class="sub-verdict" style="margin:0">This product has no ingredients or nutrition listed yet, so it can't be scored.</p>
+    : `<div class="dash"></div><p class="sub-verdict" style="margin:0">There are no ingredients listed for this yet, so there's no telling how processed it is.</p>
     <div class="stack"><button class="pill-btn full" type="button" id="noPhoto">Photograph the label</button><button class="pill-btn full grey" type="button" id="noType">Type the ingredients</button></div>`}
   </div></div>`;
 
@@ -515,8 +541,90 @@ function renderProduct(P, at, fromStack) {
   const nt = $('#noType'); if (nt) nt.onclick = () => typeIngredients(P.code, P);
   if (scored && settings.autoBetter && P.src === 'off' && P.cats.length) loadBetter(P, res);
 }
-// nutrition level capsules: simple coloured pills
-document.addEventListener('DOMContentLoaded', () => {});
+
+/* ---------- vapes, pouches, snus and tobacco ---------- */
+function renderNicotine(P, at) {
+  const A = NIC.assess(P), T = A.T;
+  $('#pushTitle').textContent = P.name; $('#product').scrollTop = 0;
+  const own = P.ing ? LC.splitTop(LC.cleanIngredients(P.ing)) : [];
+  const parts = own.length ? own : T.typical;
+  const card = (lbl, txt) => `<div class="card"><span class="lbl">${lbl}</span><p>${esc(txt)}</p></div>`;
+  const tk = takeCache[nicTakeKey(P)];
+  $('#productBody').innerHTML = `
+  <div class="slip-wrap"><div class="slip">
+    <div class="slip-top"><span>${ICON_TROLLEY}TROLLIE</span><span>${esc(stamp(at || Date.now()))}</span></div>
+    <div class="slip-id">
+      <div style="flex:1;min-width:0"><h1 class="slip-name">${esc(P.name)}</h1><p class="slip-meta">${esc([P.brand, P.qty].filter(Boolean).join(' · ') || T.name)}</p></div>
+      ${P.img ? `<img src="${esc(P.img)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}
+    </div>
+    <div class="dash"></div>
+    <div class="lines">${A.lines.map(l => `<div class="line"><span>${esc(l[0])}</span><span class="val ${l[2] ? 'bad' : ''}">${esc(l[1])}</span></div>`).join('')}</div>
+    <div class="dash"></div>
+    <div class="total"><b class="risk c${A.lv.g}">${esc(A.lv.v)}</b></div>
+    <div class="meter" role="img" aria-label="${esc(A.lv.v)}">${[1, 2, 3, 4].map(k => `<i class="${k <= A.lv.g ? 's' + A.lv.g : ''}"></i>`).join('')}</div>
+    <p class="sub-verdict" style="margin-top:0">${esc(A.sub)}</p>
+    <div class="caps">${A.caps.map(c => `<span class="cap ${c[1]}">${esc(c[0])}</span>`).join('')}</div>
+  </div></div>
+  <h2 class="sh">Claude's take</h2><div id="takeBox">${tk ? takeHTML(tk) : nicTakeButton()}</div>
+  <h2 class="sh">${own.length ? "What's in it" : 'What these usually contain'}</h2>
+  <div class="list">${parts.map((x, i) => { const e = NIC.part(x); return `<button class="row" type="button" data-part="${i}"><span class="row-main"><span class="t" style="white-space:normal">${esc(x)}</span></span>${e && e.tier ? `<span class="dot s${e.tier + 1}"></span>` : ''}<span class="chev"></span></button>`; }).join('')}</div>
+  <h2 class="sh">About ${T.name.toLowerCase().replace(/^(vape|nicotine pouch)$/, m => m === 'vape' ? 'vapes' : 'nicotine pouches')}</h2>
+  ${card("How it's made", T.how)}${card('Known effects', T.effects)}${card('UK law', [...A.notes, T.law].filter((x, i, a) => !a.slice(0, i).includes(x)).join(' '))}
+  <div class="list" style="margin-top:10px">
+    ${P.nic.type === 'vape' ? `<a class="row" href="https://cms.mhra.gov.uk/ecig-new" target="_blank" rel="noopener"><span class="row-main wrap"><span class="t">Check it's registered</span><span class="s">Search the brand on the official MHRA list</span></span><span class="chev"></span></a>` : ''}
+    <a class="row" href="https://www.nhs.uk/better-health/quit-smoking/" target="_blank" rel="noopener"><span class="row-main">NHS help to quit</span><span class="chev"></span></a>
+    <button class="row" type="button" id="nicFix"><span class="row-main tint">Change the type or strength</span></button>
+  </div>
+  <p class="prod-foot">${P.src === 'opf' || P.src === 'off' ? `Product details from <a href="${P.src === 'opf' ? OPF : OFF}/product/${encodeURIComponent(P.code)}" target="_blank" rel="noopener">Open ${P.src === 'opf' ? 'Products' : 'Food'} Facts</a>. ` : ''}Risk levels compare these products with each other, using NHS and published evidence. They aren't food scores or medical advice.</p>`;
+  $('#productBody').onclick = e => {
+    const b = e.target.closest('[data-part]'); if (!b) return;
+    const x = parts[+b.dataset.part], k = NIC.part(x);
+    openExplain({ key: 'n:' + P.nic.type + ':' + (k ? k.title : x).toLowerCase(), title: k ? k.title : cap(x), sub: `In ${T.name.toLowerCase()}`, nic: T.name, full: x, points: 0,
+      tierLabel: k ? [['Harmless', 'good'], ['Low concern', ''], ['Moderate concern', 'warn'], ['High concern', 'bad']][k.tier] : null, cards: k ? { what: k.what, how: k.how, effects: k.effects } : {}, ctx: P.name });
+  };
+  $('#nicFix').onclick = () => pickNicotine(P.code, P);
+  const tb = $('#takeBtn'); if (tb) tb.onclick = () => loadNicTake(P);
+}
+const nicTakeKey = P => 'nic:' + [P.code || P.name, P.nic.type, P.nic.mg].join(':');
+const nicTakeButton = () => takeButton().replace("How it's made, what to watch and a better pick", "What's in it, how strong it is and what to watch");
+async function loadNicTake(P) {
+  if (!settings.key) { showTab('settings'); toast('Add your Anthropic API key first'); return; }
+  const box = $('#takeBox'); if (!box) return;
+  box.innerHTML = `<div class="list"><div class="row">${spinner}<span class="row-main" style="color:var(--label2)">Claude is looking at it…</span></div></div>`;
+  const A = NIC.assess(P), key = nicTakeKey(P);
+  try {
+    const text = await claude({ max: 900, system: NIC_SYSTEM, messages: [{ role: 'user', content:
+      `Here is a product an adult just scanned, as JSON:\n${JSON.stringify({ name: P.name, brand: P.brand, details: Object.fromEntries(A.lines.map(l => [l[0], l[1]])), ingredients: P.ing.slice(0, 1500), flags: A.caps.map(c => c[0]), risk_level: A.lv.v, uk_law: A.T.law })}\n\nReply with ONLY this JSON:\n{"summary":"two sentences: what this is and how risky it is compared with smoking and with using nothing","processing":"two sentences on how it's made","concerns":[{"title":"short","detail":"one or two sentences, saying how strong the evidence is"}],"who":"who should avoid it, one sentence"}\nUse at most 4 concerns. If the strength is known, say how it compares with similar products. Use the uk_law text as given rather than your own knowledge of the law. Base it on the data given and don't invent ingredients.` }] });
+    const t = parseJSON(text);
+    if (!t || !t.summary) throw new Error("Claude's answer couldn't be read. Try again.");
+    takeCache[key] = t; pruneCache(takeCache, 60); store.set('take', takeCache);
+    const top = stack[stack.length - 1];
+    if ($('#takeBox') && top && top.P === P) $('#takeBox').innerHTML = takeHTML(t);
+  } catch (e) {
+    const top = stack[stack.length - 1];
+    if ($('#takeBox') && top && top.P === P) { $('#takeBox').innerHTML = nicTakeButton() + `<p class="foot" style="color:var(--ox)">${esc(claudeErr(e))}</p>`; $('#takeBtn').onclick = () => loadNicTake(P); }
+  }
+}
+/* pick the type by hand: no API key needed */
+function pickNicotine(code, P0) {
+  openSheet(sheetHead('What is it?', 'Most "snus" sold in the UK is really a nicotine pouch') +
+    `<div class="list">${NIC.ORDER.map(k => `<button class="row" type="button" data-nt="${k}"><span class="row-main">${esc(NIC.TYPES[k].name)}</span><span class="chev"></span></button>`).join('')}</div>`);
+  $('#sheetBody').onclick = e => { const b = e.target.closest('[data-nt]'); if (b) { $('#sheetBody').onclick = null; nicDetails(code, b.dataset.nt, P0); } };
+}
+function nicDetails(code, type, P0) {
+  const T = NIC.TYPES[type], ask = ['vape', 'pouch', 'nrt'].includes(type);
+  const mg0 = P0 && P0.nic && P0.nic.type === type && P0.nic.mg != null ? P0.nic.mg : '';
+  openSheet(sheetHead(T.name, ask ? 'Both are optional' : 'Optional') +
+    `<form id="nicForm" class="stack"><input class="input" id="nicName" placeholder="Name or brand" aria-label="Name or brand" value="${esc(P0 ? P0.name : '')}" autocomplete="off">${ask ? `<input class="input" id="nicMg" inputmode="decimal" placeholder="Nicotine, ${esc(T.unit)}" aria-label="Nicotine, ${esc(T.unit)}" value="${esc(mg0)}" autocomplete="off">` : ''}<button class="pill-btn full" type="submit">Show result</button></form>`);
+  $('#nicForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const d = { mg: ask ? $('#nicMg').value.trim() : null };
+    if (d.mg && !isFinite(parseFloat(d.mg.replace(',', '.')))) { toast('Type the strength as a number'); return; }
+    const keep = P0 && P0.nic && P0.nic.type === type ? P0.nic : {};
+    const P = NIC.make(LC.normalise({ code: code || '', product_name: $('#nicName').value.trim() || T.name, brands: P0 ? P0.brand : '', quantity: P0 ? P0.qty : '', image_front_small_url: P0 ? P0.img : '', ingredients_text: P0 ? P0.ing : '', src: P0 ? P0.src : 'manual' }), type, Object.assign({}, keep, d.mg ? { mg: d.mg, perGram: false } : ask ? { mg: null } : {}));
+    closeSheet(); if (P0) stack.pop(); openProduct(P);
+  });
+}
 
 /* Claude's take */
 const takeKey = P => P.code || ('n:' + P.name + ':' + P.ing.length);
@@ -579,7 +687,7 @@ async function loadBetter(P, res) {
       const full = p => p.nutriments && p.nutriments['sugars_100g'] != null && p.nutriments['saturated-fat_100g'] != null;
       const scored = prods.filter(p => p.code !== P.code && (p.ingredients_text || p.ingredients_text_en) && (p.product_name || p.product_name_en) && (full(p) || !(P.n && P.n['sugars_100g'] != null)))
         .map(p => { const Q = LC.normalise(p); return { P: Q, res: LC.analyse(Q, settings.prefs) }; })
-        .filter(x => x.res.score >= res.score + 8 && !seen.has(x.P.name + x.P.brand) && seen.add(x.P.name + x.P.brand))
+        .filter(x => x.res.judged && !x.res.ultra && !x.res.seed && x.res.score >= Math.max(50, res.score + 8) && !seen.has(x.P.name + x.P.brand) && seen.add(x.P.name + x.P.brand))
         .sort((a, b) => b.res.score - a.res.score);
       picks = scored.slice(0, 5);
       if (picks.length >= 3) break;
@@ -592,7 +700,7 @@ async function loadBetter(P, res) {
   betterItems = picks;
   $('#betterBox').innerHTML = picks.length
     ? `<div class="list">${picks.map((it, i) => productRow(it.P, it.res, `data-bo="${i}"`)).join('')}</div>`
-    : `<p class="foot" style="margin-top:0">${res.score >= 80 ? 'This is already one of the best in its category.' : 'No clearly better options found in the database for this category.'}</p>`;
+    : `<p class="foot" style="margin-top:0">${res.score >= 80 ? 'This is already one of the best in its category.' : 'Nothing in this category avoids ultra-processing and seed oils and scores clearly better.'}</p>`;
 }
 
 /* ingredient & additive sheets */
@@ -624,7 +732,7 @@ function openExplain(o) {
   const cached = explainCache[o.key];
   const c = Object.assign({}, o.cards, cached || {});
   const card = (lbl, txt) => txt ? `<div class="card"><span class="lbl">${lbl}</span><p>${esc(txt)}</p></div>` : '';
-  const caps = [o.tierLabel ? `<span class="cap ${o.tierLabel[1]}">${esc(o.tierLabel[0])}</span>` : '', o.points ? `<span class="cap">−${o.points} points</span>` : '', cached && cached.verdict ? `<span class="cap ${{ fine: 'good', limit: 'warn', avoid: 'bad' }[cached.verdict] || ''}">${esc({ fine: 'Fine to eat', limit: 'Best limited', avoid: 'Worth avoiding' }[cached.verdict] || '')}</span>` : ''].join('');
+  const caps = [o.tierLabel ? `<span class="cap ${o.tierLabel[1]}">${esc(o.tierLabel[0])}</span>` : '', o.points ? `<span class="cap">−${o.points} points</span>` : '', cached && cached.verdict ? `<span class="cap ${{ fine: 'good', limit: 'warn', avoid: 'bad' }[cached.verdict] || ''}">${esc({ fine: o.nic ? 'Low concern' : 'Fine to eat', limit: 'Best limited', avoid: 'Worth avoiding' }[cached.verdict] || '')}</span>` : ''].join('');
   openSheet(sheetHead(o.title, o.sub) +
     (caps ? `<div class="caps" style="padding:0 4px 4px">${caps}</div>` : '') +
     `<div id="exCards">${card('What it is', c.what)}${card("How it's made", c.how)}${card('Possible effects', c.effects)}</div>` +
@@ -635,8 +743,9 @@ function openExplain(o) {
     if (!settings.key) { closeSheet(); showTab('settings'); toast('Add your Anthropic API key first'); return; }
     btn.disabled = true; btn.innerHTML = spinner.replace('class="spin"', 'class="spin" style="border-color:rgba(255,255,255,.4);border-top-color:#fff"') + 'Asking Claude…';
     try {
-      const what = o.code ? `the food additive ${o.code}${o.name ? ' (' + o.name + ')' : ''}` : `the food ingredient "${o.full || o.name || o.title}"`;
-      const text = await claude({ max: 600, messages: [{ role: 'user', content: `Explain ${what} as found in UK food${o.ctx ? ', for example in ' + o.ctx : ''}. Reply with ONLY this JSON:\n{"what":"what it is and why it's added, one or two sentences","how":"how it's made industrially, one or two sentences","effects":"possible side effects or health concerns and how strong the evidence is, one or two sentences; say so plainly if it's harmless","verdict":"fine|limit|avoid"}` }] });
+      const what = o.nic ? `"${o.full || o.title}"` : o.code ? `the food additive ${o.code}${o.name ? ' (' + o.name + ')' : ''}` : `the food ingredient "${o.full || o.name || o.title}"`;
+      const where = o.nic ? `as used in this kind of product: ${o.nic}. Judge it by how it is taken in there (inhaled, smoked or held in the mouth), not by eating it` : `as found in UK food${o.ctx ? ', for example in ' + o.ctx : ''}`;
+      const text = await claude({ max: 600, system: o.nic ? NIC_SYSTEM : SYSTEM, messages: [{ role: 'user', content: `Explain ${what} ${where}. Reply with ONLY this JSON:\n{"what":"what it is and why it's added, one or two sentences","how":"how it's made industrially, one or two sentences","effects":"possible side effects or health concerns and how strong the evidence is, one or two sentences; say so plainly if it's harmless","verdict":"fine|limit|avoid"}` }] });
       const j = parseJSON(text);
       if (!j || !(j.what || j.how || j.effects)) throw new Error("Claude's answer couldn't be read. Try again.");
       explainCache[o.key] = j; pruneCache(explainCache, 300); store.set('explain', explainCache);
@@ -681,7 +790,7 @@ async function shrink(file) {
   } finally { URL.revokeObjectURL(url); }
 }
 function photoSheet() {
-  openSheet(sheetHead('Label photos', 'Ingredients list, plus the nutrition table if you can') +
+  openSheet(sheetHead('Label photos', 'Ingredients and nutrition, or the strength and warnings on a vape, pouch or tobacco pack') +
     `<div class="shots">${shots.map((s, i) => `<img src="${s}" alt="Photo ${i + 1}">`).join('')}</div>
      <div class="stack">${shots.length < 3 ? `<button class="pill-btn full grey" type="button" id="phAdd">Add another photo</button>` : ''}<button class="pill-btn full" type="button" id="phGo">Read the label</button></div><p class="foot" id="phErr" style="margin:8px 4px 0"></p>`, () => {});
   const add = $('#phAdd'); if (add) add.onclick = () => { $('#photoIn').click(); };
@@ -691,10 +800,17 @@ async function readLabel() {
   const btn = $('#phGo'); btn.disabled = true; btn.innerHTML = spinner.replace('class="spin"', 'class="spin" style="border-color:rgba(255,255,255,.4);border-top-color:#fff"') + 'Reading…';
   try {
     const content = shots.map(s => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: s.split(',')[1] } }));
-    content.push({ type: 'text', text: `These are photos of a food product's packaging. Transcribe the ingredients list exactly as printed (translate into English if needed) and read the nutrition table if one is shown. Reply with ONLY this JSON:\n{"product":"product name","brand":"brand or empty","quantity":"pack size or empty","ingredients":"the full ingredients list as one string keeping brackets and percentages, or empty if none is readable","drink":false,"per100":{"energy-kcal_100g":null,"fat_100g":null,"saturated-fat_100g":null,"sugars_100g":null,"fiber_100g":null,"proteins_100g":null,"salt_100g":null}}\nUse numbers per 100g or 100ml, or null when not shown.` });
+    content.push({ type: 'text', text: `These are photos of a product's packaging. First decide what it is: "food" (or drink), "nicotine" (vape, e-liquid, nicotine pouch, snus, tobacco, stop-smoking product) or "other". Transcribe the ingredients list exactly as printed (translate into English if needed) and read the nutrition table if one is shown. Reply with ONLY this JSON:\n{"kind":"food","product":"product name","brand":"brand or empty","quantity":"pack size or empty","ingredients":"the full ingredients list as one string keeping brackets and percentages, or empty if none is readable","drink":false,"per100":{"energy-kcal_100g":null,"fat_100g":null,"saturated-fat_100g":null,"sugars_100g":null,"fiber_100g":null,"proteins_100g":null,"salt_100g":null}}\nUse numbers per 100g or 100ml, or null when not shown. Only if kind is "nicotine", also add "nicotine":{"type":"vape|pouch|snus|cigarettes|smoking|heated|smokeless|nrt","mg":null,"per_gram":false,"ml":null,"tank_ml":null,"count":null,"flavour":"","disposable":false}. There, "smoking" means rolling tobacco, cigars, pipe or shisha; "snus" only if it contains tobacco, otherwise "pouch"; mg is mg/ml for a vape (2% is 20) and mg per pouch for pouches, or mg/g with per_gram true if only that is printed; ml is the total liquid; count is how many are in the pack; disposable is true only for a single-use vape that can't be refilled or recharged. Use null for anything not printed on the pack.` });
     const text = await claude({ max: 1500, messages: [{ role: 'user', content }] });
     const j = parseJSON(text);
-    if (!j || (!j.ingredients && !j.per100)) throw new Error("Couldn't find an ingredients list. Try a closer, flatter photo.");
+    if (j && j.kind === 'nicotine') {
+      const d = j.nicotine || {};
+      if (!NIC.TYPES[d.type]) throw new Error("Couldn't tell what kind of product that is. Try a photo of the front of the pack.");
+      const P = NIC.make(LC.normalise({ code: photoCode, product_name: j.product || (photoBase && photoBase.name) || NIC.TYPES[d.type].name, brands: j.brand || '', quantity: j.quantity || '', ingredients_text: j.ingredients || '', src: 'photo' }), d.type, { mg: d.mg, perGram: d.per_gram, ml: d.ml, tank: d.tank_ml, count: d.count, flavour: d.flavour, disposable: d.disposable });
+      closeSheet(); openProduct(P); return;
+    }
+    if (j && j.kind === 'other') throw new Error("That doesn't look like food, a vape, a pouch or tobacco.");
+    if (!j || (!j.ingredients && !Object.values(j.per100 || {}).some(v => v != null))) throw new Error("Couldn't find an ingredients list. Try a closer, flatter photo.");
     const n = {}; Object.entries(j.per100 || {}).forEach(([k, v]) => { if (v != null && isFinite(+v)) n[k] = +v; });
     const P = LC.normalise({ code: photoCode, product_name: j.product || (photoBase && photoBase.name) || 'Your product', brands: j.brand || (photoBase && photoBase.brand) || '', quantity: j.quantity || '', ingredients_text: j.ingredients || '', nutriments: n, categories_hierarchy: j.drink ? ['en:beverages'] : [], src: 'photo' });
     closeSheet(); openProduct(P);
@@ -706,8 +822,8 @@ async function readLabel() {
 /* share */
 $('#share').addEventListener('click', async () => {
   const top = stack[stack.length - 1]; if (!top || !top.P) return;
-  const res = LC.analyse(top.P, settings.prefs), g = gradeOf(res.score);
-  const text = `${top.P.name}${top.P.brand ? ' (' + top.P.brand + ')' : ''}: ${res.score}/100, ${g.v.toLowerCase()}, on Trollie.`;
+  const res = LC.analyse(top.P, settings.prefs), g = gradeOf(res.score), b = badge(top.P);
+  const text = top.P.nic || !b.ok ? `${top.P.name}: ${b.v.toLowerCase()}, on Trollie.` : `${top.P.name}${top.P.brand ? ' (' + top.P.brand + ')' : ''}: ${res.score}/100, ${g.v.toLowerCase()}, on Trollie.`;
   try { if (navigator.share) await navigator.share({ title: 'Trollie', text }); else { await navigator.clipboard.writeText(text); toast('Copied'); } } catch (e) {}
 });
 
@@ -716,8 +832,8 @@ function renderRecent() {
   const items = history.slice(0, 3);
   $('#recentCard').hidden = !items.length;
   $('#recentList').innerHTML = items.map((h, i) => {
-    const res = LC.analyse(h.P, settings.prefs), g = gradeOf(res.score);
-    return `<button class="row" type="button" data-rec="${i}"><span class="tile s${g.g}" style="width:44px;height:44px;border-radius:12px;font-size:18px">${res.score}</span><span class="row-main"><span class="t" style="font-weight:600">${esc(h.P.name)}</span><span class="s">${esc(g.v)} · ${esc(when(h.at))}</span></span></button>`;
+    const b = badge(h.P);
+    return `<button class="row" type="button" data-rec="${i}">${tileHTML(b, 'width:44px;height:44px;border-radius:12px;font-size:18px')}<span class="row-main"><span class="t" style="font-weight:600">${esc(h.P.name)}</span><span class="s">${esc(b.v)} · ${esc(when(h.at))}</span></span></button>`;
   }).join('');
 }
 $('#recentList').addEventListener('click', e => { const b = e.target.closest('[data-rec]'); if (b) { const h = history[+b.dataset.rec]; stack = []; showProductShell(); stack.push({ P: h.P, at: h.at }); renderProduct(h.P, h.at); } });
@@ -728,8 +844,8 @@ function renderHistory() {
   $('#histEdit').textContent = histEditing ? 'Done' : 'Edit';
   if (!history.length) { body.innerHTML = `<div class="empty" style="padding-top:80px">${ICON_TROLLEY.replace('<svg', '<svg style="color:var(--label3)"')}<h2>Nothing scanned yet</h2><p>Everything you scan shows up here, newest first.</p></div>`; return; }
   body.innerHTML = `<div class="list">${history.map((h, i) => {
-    const res = LC.analyse(h.P, settings.prefs), g = gradeOf(res.score);
-    return `<div class="hrow">${histEditing ? `<button type="button" data-del="${i}" aria-label="Delete ${esc(h.P.name)}" style="width:44px;height:44px;margin-left:8px;display:grid;place-items:center;flex:none"><span style="width:22px;height:22px;border-radius:11px;background:#FF3B30;display:grid;place-items:center"><span style="width:10px;height:2px;background:#fff;border-radius:1px"></span></span></button>` : ''}<button class="row lead" type="button" data-hist="${i}" style="flex:1"><span class="tile s${g.g}">${res.score}</span><span class="row-main"><span class="t">${esc(h.P.name)}</span><span class="s">${esc([h.P.brand, g.v].filter(Boolean).join(' · '))}</span></span><span class="row-detail" style="font-size:15px">${esc(when(h.at))}</span></button></div>`;
+    const b = badge(h.P);
+    return `<div class="hrow">${histEditing ? `<button type="button" data-del="${i}" aria-label="Delete ${esc(h.P.name)}" style="width:44px;height:44px;margin-left:8px;display:grid;place-items:center;flex:none"><span style="width:22px;height:22px;border-radius:11px;background:#FF3B30;display:grid;place-items:center"><span style="width:10px;height:2px;background:#fff;border-radius:1px"></span></span></button>` : ''}<button class="row lead" type="button" data-hist="${i}" style="flex:1">${tileHTML(b)}<span class="row-main"><span class="t">${esc(h.P.name)}</span><span class="s">${esc([h.P.brand, b.v].filter(Boolean).join(' · '))}</span></span><span class="row-detail" style="font-size:15px">${esc(when(h.at))}</span></button></div>`;
   }).join('')}</div>`;
 }
 $('#histEdit').addEventListener('click', () => { histEditing = !histEditing; renderHistory(); });
@@ -827,12 +943,15 @@ $('#clearHist').addEventListener('click', () => {
   $('#doClear').onclick = () => { history = []; saveHistory(); closeSheet(); toast('History cleared'); };
 });
 $('#howScore').addEventListener('click', () => {
-  openSheet(sheetHead('How scores work', 'Every product starts at 100') + `
-    <div class="card"><span class="lbl">Additives</span><p>High concern −20, moderate −9, low −3, harmless 0. Ratings follow regulators' decisions and published research.</p></div>
-    <div class="card"><span class="lbl">How it's made</span><p>Hydrogenated fat, mechanically separated meat and smoke flavouring −15; glucose-fructose syrup, maltodextrin and palm oil −6; flavourings and refined oils −2. Ultra-processed (NOVA 4) −10.</p></div>
+  openSheet(sheetHead('How scores work', 'Every food starts at 100') + `
+    <div class="card"><span class="lbl">Processing</span><p>Ultra-processed −60, processed −25. If the ingredients give away ultra-processing, it counts even when the database disagrees.</p></div>
+    <div class="card"><span class="lbl">Seed oils</span><p>−60 as the main ingredient, −40 in the top three, −30 anywhere else. "Vegetable oil" that doesn't say which counts too. Palm oil −15.</p></div>
+    <div class="card"><span class="lbl">Additives</span><p>High concern −25, moderate −12, low −5, harmless 0. Ratings follow regulators' decisions and published research.</p></div>
+    <div class="card"><span class="lbl">Made in odd ways</span><p>Hydrogenated fat, mechanically separated meat and smoke flavouring −25; glucose-fructose syrup and maltodextrin −10; flavourings and modified starch −4.</p></div>
     <div class="card"><span class="lbl">Nutrition</span><p>UK traffic-light limits per 100g. High sugar −14, high saturated fat −10, high salt −10, high fat −6; medium levels lose less. Drinks use the drink limits.</p></div>
-    <div class="card"><span class="lbl">Bonuses</span><p>High fibre +5, organic +4.</p></div>
-    <div class="card"><span class="lbl">Grades</span><p>80 and up Clean · 60 Decent · 40 Processed · 20 Heavily processed · below 20 Avoid.</p></div>`);
+    <div class="card"><span class="lbl">Bonuses</span><p>High fibre +5, organic +4, but never for ultra-processed food or anything with seed oil.</p></div>
+    <div class="card"><span class="lbl">Grades</span><p>80 and up Clean · 60 Decent · 40 Mixed · 20 Poor · below 20 Avoid. With no ingredients listed, there's no score.</p></div>
+    <div class="card"><span class="lbl">Vapes, pouches and tobacco</span><p>These get a risk level instead of a score, comparing them with each other. Pouches over 6 mg are marked strong and over 12 mg very strong. Those two cut-offs are Trollie's own, as the UK has no official ones.</p></div>`);
 });
 
 /* ---------- start ---------- */
@@ -850,6 +969,11 @@ function demo() {
   settings.prefs = { vegan: true, palm: true };
   history = [{ P, at: Date.now() - 120000 }, { P: Y, at: Date.now() - 26 * 3600e3 }];
   settings.autoBetter = false;
+  const V = NIC.make(LC.normalise({ code: '5000000000002', product_name: 'Berry ice pod kit', brands: 'Sample', ingredients_text: 'Propylene glycol, Vegetable glycerine, Nicotine, Benzoic acid, Flavourings, Sucralose', src: 'photo' }), 'vape', { mg: 20, ml: 2, flavour: 'Berry ice' });
+  const N = NIC.make(LC.normalise({ code: '5000000000003', product_name: 'Cool mint pouches', brands: 'Sample', src: 'manual' }), 'pouch', { mg: 14, count: 20, flavour: 'Cool mint' });
+  history.splice(1, 0, { P: V, at: Date.now() - 3600e3 });
+  if (DEMO === 'demo-vape' || DEMO === 'demo-pouch') { const Q = DEMO === 'demo-vape' ? V : N; showTab('scan'); stack = [{ P: Q, at: Date.now() }]; showProductShell(); renderProduct(Q, Date.now()); return; }
+  if (DEMO === 'demo-notfound') { showTab('scan'); renderNotFound('5012345678900'); return; }
   if (DEMO === 'demo-scan') { showTab('scan'); return; }
   if (DEMO === 'demo-photo') { showTab('scan'); showPhotoMode(); return; }
   if (DEMO === 'demo-history') { showTab('history'); return; }

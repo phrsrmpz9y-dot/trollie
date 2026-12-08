@@ -1,4 +1,4 @@
-/* Label Check: built-in food knowledge and scoring.
+/* Trollie: built-in food knowledge and scoring.
    Tiers: 0 harmless, 1 low concern, 2 moderate, 3 high concern. */
 (function (G) {
 'use strict';
@@ -257,6 +257,19 @@ const SWEET = new Set(['E420','E421','E950','E951','E952','E953','E954','E955','
 
 /* Ingredients that are made in an unusual way or worth knowing about.
    [pattern, title, tier, how it's made, concern, kind] */
+const SEEDS = '(?:rapeseed|canola|colza|sunflower|soya|soy|soybean|corn|maize|cottonseed|safflower|grape ?seed|rice bran|groundnut|peanut)';
+const SEED_WORD = new RegExp('\\b' + SEEDS + '\\b', 'i');
+const SEED_DIRECT = new RegExp('\\b' + SEEDS + '(?: ?(?:seeds?|beans?|kernel|germ))? (?:oils?|fats?)\\b', 'i');
+const OTHER_OIL = /\b(palm|coconut|olive|shea|cocoa|avocado|sal|illipe|mango kernel)\b/i;
+/* "sunflower oil", "vegetable oils (rapeseed, palm)", or a "vegetable oil" that doesn't say which (nearly always a seed oil) */
+function hasSeedOil(t) {
+  if (SEED_DIRECT.test(t)) return true;
+  for (const m of t.matchAll(/\b(?:oils?|fats?|margarine)\b[^(\[,;]{0,30}[(\[]([^)\]]*)/gi)) if (SEED_WORD.test(m[1])) return true;
+  for (const m of t.matchAll(/\b(?:vegetable (?:oils?|fats?)|margarine)\b([^,;]{0,60})/gi)) if (SEED_WORD.test(m[1]) || !OTHER_OIL.test(m[1] + ' ' + t.slice(Math.max(0, m.index - 14), m.index))) return true;
+  return false;
+}
+const SEED_TAG = /^en:(rapeseed|canola|colza|sunflower|soya|soy|soya-bean|soybean|corn|maize|cottonseed|cotton-seed|safflower|grape-?seed|rice-bran|groundnut|peanut)(-seed|-kernel|-germ)?-oils?$/;
+
 const LIB = [
   ['mechanically (separated|recovered)', 'Mechanically separated meat', 3, 'Leftover carcasses are pushed through a sieve under high pressure to strip off the remaining meat as a paste.', 'Lower-quality meat with more fat and fine bone fragments; a hallmark of the cheapest processed meat.', 'upf'],
   ['partially hydrogenated|hydrogenated', 'Hydrogenated fat', 3, 'Liquid oil is heated with hydrogen gas and a nickel catalyst until it turns solid.', 'Partial hydrogenation creates trans fats, which are strongly linked to heart disease.', 'upf'],
@@ -265,12 +278,12 @@ const LIB = [
   ['flavourings?|flavorings?|natural flavou?rs?|flavou?r extract', 'Flavourings', 1, 'Made by flavour companies from natural or synthetic sources; one "flavouring" can be a blend of dozens of compounds.', 'Designed to make food more moreish. "Natural" only describes where the compounds came from.', 'upf'],
   ['glucose[- ]fructose syrup|fructose[- ]glucose syrup|high[- ]fructose corn syrup|isoglucose', 'Glucose-fructose syrup', 2, 'Corn or wheat starch is broken down with enzymes into glucose, then part of it is converted into fructose.', 'Cheap liquid sugar; high intakes are linked to fatty liver and weight gain.', 'upf'],
   ['maltodextrin', 'Maltodextrin', 2, 'Starch is cooked with acids or enzymes into a fine, quick-dissolving powder.', 'Raises blood sugar faster than table sugar; mainly used as a cheap filler.', 'upf'],
-  ['modified (maize |potato |tapioca |corn |wheat |rice )?starch', 'Modified starch', 1, 'Starch is treated with heat, acids, enzymes or chemicals so it thickens and holds up in processing.', 'Considered safe, but a sign of industrial processing.', 'upf'],
+  ['modified (maize |potato |tapioca |corn |wheat |rice )?(starch|cornflour|cornstarch)', 'Modified starch', 1, 'Starch is treated with heat, acids, enzymes or chemicals so it thickens and holds up in processing.', 'Considered safe, but a sign of industrial processing.', 'upf'],
   ['protein isolate|(soya|soy|pea|milk|whey|wheat|rice) protein( concentrate)?|milk protein concentrate|textured (vegetable|soya|soy) protein', 'Protein isolate', 1, 'Protein is separated out with water, acid or alkali washes and dried. Soya is often defatted with the solvent hexane first.', 'Low concern, but a marker of ultra-processed food.', 'upf'],
   ['hydrolysed (vegetable |soya |soy |wheat |maize )?protein', 'Hydrolysed protein', 2, 'Protein is broken down, often by boiling it in hydrochloric acid, to release savoury free glutamate.', 'Acid processing can leave traces of 3-MCPD, a possible carcinogen. Levels are regulated in the UK.', 'upf'],
   ['yeast extract', 'Yeast extract', 1, 'Yeast cells are broken open with heat or enzymes and their contents concentrated into a paste or powder.', 'Natural source of glutamate used as a flavour boost; may bother people sensitive to MSG.', 'upf'],
-  ['palm( kernel)?( (oil|fat|stearin|olein))?', 'Palm oil', 2, 'Pressed from oil palm fruit, then refined, bleached and deodorised at high heat.', 'High in saturated fat. High-heat refining can create glycidyl esters, which are potentially harmful. Plantations drive deforestation.', 'oil'],
-  ['(rapeseed|sunflower|soya|soybean|corn|maize|cottonseed|safflower|vegetable|groundnut) oils?', 'Refined seed oil', 1, 'Usually extracted with the solvent hexane, then bleached and deodorised at high heat. Cold-pressed oils skip this.', 'Evidence of harm is contested. Mostly a sign of a cheaper, more processed recipe.', 'oil'],
+  ['palm(?! (?:sugar|syrup|hearts?))( kernel)?( (oil|fat|stearin|olein))?', 'Palm oil', 2, 'Pressed from oil palm fruit, then refined, bleached and deodorised at high heat.', 'High in saturated fat. High-heat refining can create glycidyl esters, which are potentially harmful. Plantations drive deforestation.', 'oil'],
+  ['seed-oil', 'Seed oil', 3, 'Usually extracted with the solvent hexane, then bleached and deodorised at high heat. Cold-pressed oils skip this.', "Marked down hard because you want to avoid it. The research is kinder: trials mostly find these oils lower cholesterol compared with butter. The stronger concern is the ultra-processed food they turn up in.", 'oil'],
   ['brown rice syrup|rice syrup', 'Rice syrup', 2, 'Cooked rice starch is broken down by enzymes into a syrup.', 'Can concentrate arsenic from rice. Best avoided in toddler food.', 'sugar'],
   ['fruit juice concentrate|concentrated (apple|grape|pear|fruit) juice|(apple|grape|pear) juice concentrate', 'Juice concentrate', 1, 'Fruit juice is boiled down to a sugary syrup.', 'Counts as free sugar. Often used so a pack can say "no added sugar".', 'sugar'],
   ['inulin|chicory (root )?fibre|oligofructose|fructo-?oligosaccharides?', 'Inulin', 1, 'Fibre extracted from chicory root with hot water.', 'Feeds gut bacteria, but can cause bloating and wind in larger amounts.', 'info'],
@@ -283,6 +296,10 @@ const LIB = [
   ['emulsifying salts?', 'Emulsifying salts', 1, 'Phosphate or citrate salts used to make processed cheese melt smoothly.', 'A marker of processed cheese.', 'upf'],
   ['dextrose|glucose syrup|dried glucose syrup|invert sugar( syrup)?|glucose powder', 'Glucose syrups', 1, 'Starch, usually from wheat or maize, is broken down with enzymes into liquid or powdered sugar.', 'Fast-absorbing sugar with no nutritional upside.', 'sugar'],
 ].map(e => ({ rx: new RegExp('\\b(' + e[0] + ')\\b', 'i'), title: e[1], tier: e[2], how: e[3], concern: e[4], kind: e[5] }));
+const SEED_I = LIB.findIndex(e => e.title === 'Seed oil');
+LIB[SEED_I].rx = { test: hasSeedOil };
+/* Additives that only exist to change look, taste or texture: the mark of ultra-processed food */
+const cosmetic = a => a.tier >= 1 && /^E(1\d\d[a-f]?|4\d\d[a-f]?|6\d\d|9[56]\d|14\d\d|1200|1520)$/.test(a.code);
 
 const SUG = /\b(sugars?|glucose|fructose|dextrose|syrup|honey|molasses|treacle|agave|maltose|sucrose|caramelised sugar)\b/i;
 
@@ -317,15 +334,12 @@ function detect(text) {
   let t = ' ' + text.toLowerCase() + ' ';
   const codes = new Set(), lib = new Set();
   for (const m of t.matchAll(ECR)) codes.add(normCode(m[1], m[2]));
-  t = t.replace(ECR, ' ');
+  t = t.replace(ECR, ' ').replace(/\b(non|un)[- ]?hydrogenated/g, ' ').replace(/hearts? of palm/g, ' ');
   for (const [, c, r] of ALIASES) if (r.test(t)) { codes.add(c); t = t.replace(r, '$1 '); }
   LIB.forEach((e, i) => { if (e.rx.test(t)) lib.add(i); });
   // the more specific glucose-fructose entry wins over generic glucose syrups
   const gf = LIB.findIndex(e => e.title === 'Glucose-fructose syrup'), gs = LIB.findIndex(e => e.title === 'Glucose syrups');
   if (lib.has(gf) && lib.has(gs) && !/dextrose|invert|glucose syrup(?![a-z])/i.test(text.replace(/glucose[- ]fructose syrup|fructose[- ]glucose syrup/ig, ''))) lib.delete(gs);
-  // "vegetable oil (palm)" is palm, not a seed oil
-  const po = LIB.findIndex(e => e.title === 'Palm oil'), so = LIB.findIndex(e => e.title === 'Refined seed oil');
-  if (lib.has(po) && lib.has(so) && !/(rapeseed|sunflower|soya|soybean|corn|maize|cottonseed|safflower|groundnut)/i.test(text)) lib.delete(so);
   return { codes, lib, sugar: SUG.test(text) };
 }
 
@@ -375,6 +389,7 @@ function normalise(p) {
     allergens: p.allergens_tags || [],
     traces: p.traces_tags || [],
     analysis: p.ingredients_analysis_tags || [],
+    seedTag: (p.ingredients_tags || []).some(t => SEED_TAG.test(t)) || undefined,
     src: p.src || 'off'
   };
 }
@@ -394,16 +409,26 @@ function analyse(P, prefs) {
   const addList = [...codes].map(c => ADD[c] || { code: c, tier: -1, name: '', why: "Not in the built-in list. Tap to ask Claude about it." });
   addList.sort((a, b) => (b.tier < 0 ? 1.5 : b.tier) - (a.tier < 0 ? 1.5 : a.tier));
   for (const a of addList) {
-    const want = a.tier < 0 ? 3 : [0, 3, 9, 20][a.tier];
-    const p = Math.max(0, Math.min(want, 45 - addPen)); addPen += p;
+    const want = a.tier < 0 ? 6 : [0, 5, 12, 25][a.tier];
+    const p = Math.max(0, Math.min(want, 60 - addPen)); addPen += p;
     if (want) hits.push({ p, sev: a.tier < 0 ? 2 : a.tier + 1, label: a.code + (a.name ? ' · ' + cap(a.name) : ''), short: a.code + (a.name ? ' ' + a.name : ''), why: a.why, add: a.code });
+  }
+  // seed oils: the nearer the front of the list, the more of it there is
+  const seedAt = rows.findIndex(r => r.d.lib.has(SEED_I));
+  const seedBottle = P.cats.some(c => SEED_TAG.test(c));
+  if (seedAt >= 0 || P.seedTag || seedBottle) {
+    lib.add(SEED_I);
+    const main = seedBottle || seedAt === 0, high = seedAt === 1 || seedAt === 2;
+    const label = main ? 'Seed oil, main ingredient' : high ? 'Seed oil, top 3 ingredient' : 'Seed oil';
+    hits.push({ p: main ? 60 : high ? 40 : 30, sev: 4, label, short: label, why: LIB[SEED_I].concern, lib: LIB[SEED_I] });
   }
   // ingredient library
   let libPen = 0;
   const flags = [...lib].map(i => LIB[i]).sort((a, b) => b.tier - a.tier);
   for (const f of flags) {
-    const want = [0, 2, 6, 15][f.tier];
-    const p = Math.max(0, Math.min(want, 30 - libPen)); libPen += p;
+    if (f === LIB[SEED_I]) continue;
+    const want = f.title === 'Palm oil' ? 15 : [0, 4, 10, 25][f.tier];
+    const p = Math.max(0, Math.min(want, 50 - libPen)); libPen += p;
     if (f.tier > 0) hits.push({ p, sev: f.tier + 1, label: f.title, short: f.title, why: f.concern, lib: f });
   }
   // nutrition
@@ -432,9 +457,11 @@ function analyse(P, prefs) {
   } else if (sugars.size >= 3) {
     hits.push({ p: 4, sev: 2, label: sugars.size + ' kinds of added sugar', why: cap([...sugars].join(', ')) + '. Spreading sugar across names hides how much there is.' });
   }
-  // processing
-  if (P.nova === 4) hits.push({ p: 10, sev: 3, label: 'Ultra-processed (NOVA 4)', why: 'Made mostly from industrial ingredients and additives rather than whole foods.' });
-  else if (P.nova === 3) hits.push({ p: 3, sev: 2, label: 'Processed (NOVA 3)', why: 'Whole foods with added salt, sugar or oil.' });
+  // processing: the database's NOVA group, or worse if the ingredients give it away
+  const ultra = P.nova === 4 || addList.some(cosmetic) || flags.some(f => f.kind === 'upf' || f.title === 'Glucose syrups');
+  const processed = !ultra && (P.nova ? P.nova === 3 : top.length > 1 && (codes.size > 0 || sugars.size > 0 || lib.size > 0 || /\bsalt\b/i.test(body)));
+  if (ultra) hits.push({ p: 60, sev: 4, label: 'Ultra-processed', short: 'Ultra-processed', why: 'Made with industrial ingredients or additives rather than just whole foods.' });
+  else if (processed) hits.push({ p: 25, sev: 3, label: 'Processed', short: 'Processed', why: 'Whole foods with added salt, sugar, oil or preservatives.' });
   if (top.length > 25) hits.push({ p: 8, sev: 2, label: top.length + ' ingredients', why: 'Very long lists usually mean heavy processing.' });
   else if (top.length > 15) hits.push({ p: 4, sev: 2, label: top.length + ' ingredients', why: 'Long lists usually mean more processing.' });
 
@@ -445,12 +472,13 @@ function analyse(P, prefs) {
   if (top.length && top.length <= 3 && !codes.size) goods.push({ p: 0, label: 'Short ingredient list', why: top.length + (top.length > 1 ? ' ingredients.' : ' ingredient.') });
 
   hits.sort((a, b) => b.p - a.p);
+  if (ultra || lib.has(SEED_I)) goods.forEach(g => { g.p = 0; }); // no buying back points
   let score = 100 - hits.reduce((s, h) => s + h.p, 0) + goods.reduce((s, g) => s + g.p, 0);
   score = Math.max(0, Math.min(100, Math.round(score)));
 
-  const upf = [...lib].some(i => LIB[i].kind === 'upf') || addList.some(a => a.tier !== 0);
-  const proc = P.nova ? ['', 'Unprocessed', 'Culinary ingredient', 'Processed', 'Ultra-processed'][P.nova]
-    : !top.length ? '' : upf ? 'Ultra-processed' : (codes.size || sugars.size || lib.size || top.length > 5) ? 'Processed' : 'Minimally processed';
+  // no ingredients and no processing level means there's nothing to judge it on
+  const judged = top.length > 0 || P.nova > 0 || codes.size > 0 || seedBottle;
+  const proc = ultra ? 'Ultra-processed' : processed ? 'Processed' : P.nova === 2 ? 'Culinary ingredient' : judged ? 'Minimally processed' : '';
 
   // preferences
   const warn = [];
@@ -467,14 +495,14 @@ function analyse(P, prefs) {
     else if (maybe) warn.push(label.replace('Contains', 'May contain').replace('Not ', 'May not be '));
   }
 
-  return { score, hits, goods, adds: addList, flags, rows, nut, drink, proc, warn, sugars: [...sugars], count: top.length };
+  return { score, hits, goods, adds: addList, flags, rows, nut, drink, proc, ultra, seed: lib.has(SEED_I), judged, warn, sugars: [...sugars], count: top.length };
 }
 
 function grade(s) {
-  return s >= 80 ? { g: 0, v: 'Clean', sub: 'Recognisable ingredients, little or nothing added.' }
-    : s >= 60 ? { g: 1, v: 'Decent', sub: 'A few things added, nothing alarming.' }
-    : s >= 40 ? { g: 2, v: 'Processed', sub: 'Noticeably engineered. Fine now and then.' }
-    : s >= 20 ? { g: 3, v: 'Heavily processed', sub: 'Lots of additives, sugar or fat. Worth finding a swap.' }
+  return s >= 80 ? { g: 0, v: 'Clean', sub: 'Real food with little or nothing added.' }
+    : s >= 60 ? { g: 1, v: 'Decent', sub: 'Close to real food, with a few marks against it.' }
+    : s >= 40 ? { g: 2, v: 'Mixed', sub: 'Processed, or high in sugar, salt or fat. Fine now and then.' }
+    : s >= 20 ? { g: 3, v: 'Poor', sub: 'Well short of real food. Worth finding a swap.' }
     : { g: 4, v: 'Avoid', sub: "Mostly the stuff you're trying to dodge." };
 }
 function num(v) { const n = parseFloat(v); return isFinite(n) ? n : null; }

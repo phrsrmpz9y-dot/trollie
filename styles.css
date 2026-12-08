@@ -253,3 +253,11 @@ textarea.input{min-height:130px;resize:vertical;line-height:22px}
 /* blend the status bar into the camera view, like the Camera app */
 .scan::before{content:"";position:absolute;left:0;right:0;top:0;height:140px;z-index:1;pointer-events:none;background:linear-gradient(#0B0B0A,rgba(11,11,10,0))}
 .camoff{place-items:start center;padding-top:calc(var(--sat) + 14vh)}
+
+/* vapes, pouches and tobacco */
+.line .val{flex:none;max-width:60%;text-align:right}
+.line .val.bad{color:var(--ox)}
+.risk{font:700 34px/40px var(--rounded)}
+.meter{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-top:-4px}
+.meter i{height:7px;border-radius:4px;background:var(--fill2)}
+.meter i.s1{background:var(--g1)}.meter i.s2{background:var(--g2)}.meter i.s3{background:var(--g3)}.meter i.s4{background:var(--g4)}
