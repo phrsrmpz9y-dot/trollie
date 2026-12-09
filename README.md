@@ -4,6 +4,7 @@ Scan a food barcode and see how processed it is, what's been added, and what to 
 
 - **Scan** any UK product with the iPhone camera, type the barcode, or search by name. Product data comes from [Open Food Facts](https://world.openfoodfacts.org).
 - **Score out of 100**, printed like a till receipt. Ultra-processing and seed oils cost the most, then additives by risk level, ingredients made in unusual ways and UK traffic-light nutrition.
+- **Where it's from and how natural it is**: origin of the ingredients, where it was made and packed (from the oval packer code), farming like grass-fed or free-range, and whether it's straight from source, traditionally made, processed or ultra-processed. Straight-from-source, British and well-farmed food earns points back; fat from untouched meat, fish, eggs and dairy isn't marked down.
 - **Vapes, nicotine pouches, snus and tobacco** get a risk level instead of a score, with strength, contents, known effects and UK law. Found through [Open Products Facts](https://world.openproductsfacts.org), a label photo, or by picking the type.
 - **Tap any ingredient or additive** to see what it is, how it's made and its possible effects.
 - **Better options** from the same category, ranked by score.

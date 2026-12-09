@@ -50,7 +50,7 @@ function stamp(ts) {
 
 /* ---------- Open Food Facts ---------- */
 const OFF = 'https://world.openfoodfacts.org';
-const FIELDS = 'code,product_name,product_name_en,generic_name,generic_name_en,brands,quantity,image_front_small_url,image_front_url,ingredients_text,ingredients_text_en,additives_tags,nova_group,nutriscore_grade,nutriments,categories_hierarchy,categories_tags,labels_tags,allergens_tags,traces_tags,ingredients_analysis_tags,ingredients_tags';
+const FIELDS = 'code,product_name,product_name_en,generic_name,generic_name_en,brands,quantity,image_front_small_url,image_front_url,ingredients_text,ingredients_text_en,additives_tags,nova_group,nutriscore_grade,nutriments,categories_hierarchy,categories_tags,labels_tags,allergens_tags,traces_tags,ingredients_analysis_tags,ingredients_tags,origins,origins_tags,origin_en,manufacturing_places,emb_codes';
 async function getJSON(url, ms = 15000) {
   const ac = new AbortController(); const t = setTimeout(() => ac.abort(), ms);
   try {
@@ -119,7 +119,7 @@ async function categoryProducts(cat) {
 }
 
 /* ---------- Claude ---------- */
-const SYSTEM = "You are the food analyst inside Trollie, a UK food-scanning app. You are a food scientist and nutritionist. Be accurate, specific and evidence-based. Say how strong the evidence is, separate established findings from weak or contested ones, and never scaremonger. Use British English, plain words and short sentences. The user avoids ultra-processed food, additives and seed oils as a personal choice, so any product you suggest should fit that, but stay honest about what the evidence shows.";
+const SYSTEM = "You are the food analyst inside Trollie, a UK food-scanning app. You are a food scientist and nutritionist. Be accurate, specific and evidence-based. Say how strong the evidence is, separate established findings from weak or contested ones, and never scaremonger. Use British English, plain words and short sentences. The user avoids ultra-processed food, additives and seed oils as a personal choice, so any product you suggest should fit that, but stay honest about what the evidence shows. They value food that is natural and straight from the source, and they don't count fat from natural, untampered animal foods (meat, fish, eggs, butter, cheese, whole milk) against it; respect that and don't lecture about it, but if saturated fat matters to a point you make, say briefly where the evidence stands.";
 const NIC_SYSTEM = "You are the product analyst inside Trollie, a UK scanning app, explaining vapes, nicotine pouches, snus and tobacco to an adult. Be accurate and evidence-based, say how strong the evidence is, and neither scaremonger nor promote. Never recommend a nicotine or tobacco product, brand or flavour. Use British English, plain words and short sentences.";
 async function claude({ messages, system = SYSTEM, max = 900 }) {
   if (!settings.key) throw new Error('nokey');
@@ -472,8 +472,10 @@ function renderProduct(P, at, fromStack) {
   const goods = res.goods.filter(x => x.p > 0).map(x => `<div class="line"><span>${esc(x.label)}</span><span class="pts good">+${x.p}</span></div>`).join('');
   const caps = [
     ...res.warn.map(w => `<span class="cap bad">${esc(w)}</span>`),
-    res.proc ? `<span class="cap ${res.ultra ? 'bad' : res.proc === 'Processed' ? 'warn' : ''}">${esc(res.proc)}</span>` : '',
+    res.proc ? `<span class="cap ${res.ultra ? 'bad' : res.proc === 'Processed' ? 'warn' : /source|Traditionally/.test(res.proc) ? 'good' : ''}">${esc(res.proc)}</span>` : '',
     res.seed ? '<span class="cap bad">Seed oil</span>' : '',
+    res.fatWaived ? '<span class="cap good">Natural animal fat</span>' : '',
+    res.prov.british ? '<span class="cap good">British</span>' : '',
     P.ns ? `<span class="cap">Nutri-Score ${P.ns.toUpperCase()}</span>` : ''
   ].join('');
 
@@ -488,6 +490,7 @@ function renderProduct(P, at, fromStack) {
     <div class="lines">
       ${top.map(line).join('') || '<div class="line"><span>Nothing to flag</span><span class="pts good">0</span></div>'}
       ${rest.length ? `<button class="line more" type="button" id="moreLines"><span>${rest.length} more item${rest.length > 1 ? 's' : ''}</span><span class="pts">−${restPts}</span></button><div id="restLines" hidden>${rest.map((h, i) => line(h, i + 5)).join('')}</div>` : ''}
+      ${res.fatWaived ? `<div class="line"><span>Fat ${esc(LC.fmt(res.fatWaived.v))}g, natural animal source</span><span class="pts good">0</span></div>` : ''}
       ${goods}
     </div>
     <div class="dash"></div>
@@ -516,9 +519,30 @@ function renderProduct(P, at, fromStack) {
     return `<button class="row" type="button" data-add="${i}"><span class="dot ${risk[1]}"></span><span class="row-main"><span class="t">${esc(a.code)}${a.name ? ' · ' + esc(cap(a.name)) : ''}</span><span class="s">${risk[0]}</span></span><span class="chev"></span></button>`;
   }).join('');
 
+  const pv = res.prov;
+  const NATURE = {
+    source: ['Straight from source', 'A whole food as it comes, with nothing done to it beyond cleaning, cutting, chilling or drying.', 's0'],
+    natural: ['Natural', 'Whole foods, lightly prepared, with nothing industrial added.', 's0'],
+    traditional: ['Traditionally made', 'Made the old way from a few real ingredients, like cheese, butter or proper bread.', 's1'],
+    processed: ['Processed', 'Whole foods with added salt, sugar, oil or preservatives.', 's2'],
+    ultra: ['Ultra-processed', 'Made with industrial ingredients or additives rather than just whole foods.', 's4']
+  }[res.nature];
+  const fromRow = (t, s, v) => `<div class="row"><span class="row-main"><span class="t">${esc(t)}</span>${s ? `<span class="s" style="white-space:normal">${esc(s)}</span>` : ''}</span>${v ? `<span class="row-detail">${esc(v)}</span>` : ''}</div>`;
+  const originRows = !scored ? '' : [
+    NATURE ? `<div class="row"><span class="dot ${NATURE[2]}"></span><span class="row-main"><span class="t">${esc(NATURE[0])}</span><span class="s" style="white-space:normal">${esc(NATURE[1])}</span></span></div>` : '',
+    res.animal ? fromRow(res.naturalFat ? 'Fat from natural animal sources' : 'Animal fat, but not untouched', res.naturalFat ? (res.fatWaived ? 'Not marked down for its fat.' : 'Meat, fish, eggs or dairy, left as they are.') : 'Its fat counts against it because of what else has been added or done to it.') : '',
+    pv.from.length ? fromRow('Ingredients from', '', pv.from.join(', ')) : '',
+    pv.said.length ? fromRow('Label says', '', pv.said.map(cap).join(', ')) : '',
+    pv.british && !pv.from.length && !pv.said.length ? fromRow('British', 'From its labels, like Red Tractor or British eggs.') : '',
+    pv.made ? fromRow('Made in', '', pv.made) : '',
+    pv.packed ? fromRow('Packed in', pv.packCode ? 'Packer code ' + pv.packCode : '', pv.packed) : '',
+    pv.farming.length ? fromRow('Farming', '', pv.farming.join(', ')) : '',
+    !pv.known ? fromRow('Origin not listed', 'Open Food Facts has no origin for this yet. The pack may say under "Origin", or in the oval packer code.') : ''
+  ].join('');
   const tk = takeCache[takeKey(P)];
   $('#productBody').innerHTML = `
     ${slip}
+    ${originRows ? `<h2 class="sh">Where it's from</h2><div class="list">${originRows}</div>` : ''}
     ${scored ? `<h2 class="sh">Claude's take</h2><div id="takeBox">${tk ? takeHTML(tk) : takeButton()}</div>
     <h2 class="sh">Better options</h2><div id="betterBox"><div class="list"><button class="row" type="button" id="betterBtn">${ICON_SPARK}<span class="row-main tint">Find better options</span></button></div></div>` : ''}
     ${nutRows ? `<h2 class="sh">Per 100${res.drink ? 'ml' : 'g'}</h2><div class="list">${nutRows}</div>` : ''}
@@ -633,6 +657,7 @@ function takeHTML(t) {
   const list = arr => `<ul>${arr.map(x => `<li>${typeof x === 'string' ? esc(x) : `<b>${esc(x.title)}</b>: ${esc(x.detail)}`}</li>`).join('')}</ul>`;
   return `<div class="take">
     <p>${esc(t.summary)}</p>
+    ${t.origin ? `<p class="lbl">Where it's from</p><p>${esc(t.origin)}</p>` : ''}
     ${t.processing ? `<p class="lbl">How it's made</p><p>${esc(t.processing)}</p>` : ''}
     ${t.concerns && t.concerns.length ? `<p class="lbl">Worth knowing</p>${list(t.concerns)}` : ''}
     ${t.positives && t.positives.length ? `<p class="lbl">In its favour</p>${list(t.positives)}` : ''}
@@ -649,6 +674,8 @@ function brief(P, res) {
     nova_group: P.nova || null, nutri_score: P.ns || null,
     per_100: Object.fromEntries(res.nut.map(n => [n.label, LC.fmt(n.v) + n.unit.trim()])),
     categories: P.cats.slice(-3).map(c => c.replace(/^\w\w:/, '')),
+    origin: [...res.prov.from, ...res.prov.said].join(', ') || null, made_in: res.prov.made || null, packed_in: res.prov.packed || null, farming: res.prov.farming,
+    how_natural: res.proc || null, fat_from_natural_animal_source: res.naturalFat,
     trollie_score: res.score, flagged: res.hits.slice(0, 10).map(h => h.label)
   };
 }
@@ -658,7 +685,7 @@ async function loadTake(P, res) {
   box.innerHTML = `<div class="list"><div class="row">${spinner}<span class="row-main" style="color:var(--label2)">Claude is reading the label…</span></div></div>`;
   try {
     const text = await claude({ max: 900, messages: [{ role: 'user', content:
-      `Here is a product a shopper just scanned, as JSON:\n${JSON.stringify(brief(P, res))}\n\nWrite Trollie's take on it. Reply with ONLY this JSON:\n{"summary":"two sentences: what this is and an honest verdict","processing":"two or three sentences on how a product like this is typically made in a factory","concerns":[{"title":"short","detail":"one or two sentences, saying how strong the evidence is"}],"positives":["short point"],"who":"who should limit or avoid it, one sentence, or empty","swap":"what to look for in a better version of this kind of product, one sentence"}\nUse at most 4 concerns and 3 positives. Base everything on the data given; don't invent ingredients.` }] });
+      `Here is a product a shopper just scanned, as JSON:\n${JSON.stringify(brief(P, res))}\n\nWrite Trollie's take on it. Reply with ONLY this JSON:\n{"summary":"two sentences: what this is and an honest verdict","origin":"one sentence on where it or its main ingredients come from and how direct from the source it is, from the data given; say if the origin isn't listed","processing":"two or three sentences on how a product like this is typically made in a factory","concerns":[{"title":"short","detail":"one or two sentences, saying how strong the evidence is"}],"positives":["short point"],"who":"who should limit or avoid it, one sentence, or empty","swap":"what to look for in a better version of this kind of product, one sentence"}\nUse at most 4 concerns and 3 positives. Base everything on the data given; don't invent ingredients.` }] });
     const t = parseJSON(text);
     if (!t || !t.summary) throw new Error("Claude's answer couldn't be read. Try again.");
     takeCache[takeKey(P)] = t; pruneCache(takeCache, 60); store.set('take', takeCache);
@@ -800,7 +827,7 @@ async function readLabel() {
   const btn = $('#phGo'); btn.disabled = true; btn.innerHTML = spinner.replace('class="spin"', 'class="spin" style="border-color:rgba(255,255,255,.4);border-top-color:#fff"') + 'Reading…';
   try {
     const content = shots.map(s => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: s.split(',')[1] } }));
-    content.push({ type: 'text', text: `These are photos of a product's packaging. First decide what it is: "food" (or drink), "nicotine" (vape, e-liquid, nicotine pouch, snus, tobacco, stop-smoking product) or "other". Transcribe the ingredients list exactly as printed (translate into English if needed) and read the nutrition table if one is shown. Reply with ONLY this JSON:\n{"kind":"food","product":"product name","brand":"brand or empty","quantity":"pack size or empty","ingredients":"the full ingredients list as one string keeping brackets and percentages, or empty if none is readable","drink":false,"per100":{"energy-kcal_100g":null,"fat_100g":null,"saturated-fat_100g":null,"sugars_100g":null,"fiber_100g":null,"proteins_100g":null,"salt_100g":null}}\nUse numbers per 100g or 100ml, or null when not shown. Only if kind is "nicotine", also add "nicotine":{"type":"vape|pouch|snus|cigarettes|smoking|heated|smokeless|nrt","mg":null,"per_gram":false,"ml":null,"tank_ml":null,"count":null,"flavour":"","disposable":false}. There, "smoking" means rolling tobacco, cigars, pipe or shisha; "snus" only if it contains tobacco, otherwise "pouch"; mg is mg/ml for a vape (2% is 20) and mg per pouch for pouches, or mg/g with per_gram true if only that is printed; ml is the total liquid; count is how many are in the pack; disposable is true only for a single-use vape that can't be refilled or recharged. Use null for anything not printed on the pack.` });
+    content.push({ type: 'text', text: `These are photos of a product's packaging. First decide what it is: "food" (or drink), "nicotine" (vape, e-liquid, nicotine pouch, snus, tobacco, stop-smoking product) or "other". Transcribe the ingredients list exactly as printed (translate into English if needed) and read the nutrition table if one is shown. Reply with ONLY this JSON:\n{"kind":"food","product":"product name","brand":"brand or empty","quantity":"pack size or empty","ingredients":"the full ingredients list as one string keeping brackets and percentages, or empty if none is readable","origin":"origin of the product or its main ingredients as printed, e.g. British pork, Produced in Ireland, or empty","drink":false,"per100":{"energy-kcal_100g":null,"fat_100g":null,"saturated-fat_100g":null,"sugars_100g":null,"fiber_100g":null,"proteins_100g":null,"salt_100g":null}}\nUse numbers per 100g or 100ml, or null when not shown. Only if kind is "nicotine", also add "nicotine":{"type":"vape|pouch|snus|cigarettes|smoking|heated|smokeless|nrt","mg":null,"per_gram":false,"ml":null,"tank_ml":null,"count":null,"flavour":"","disposable":false}. There, "smoking" means rolling tobacco, cigars, pipe or shisha; "snus" only if it contains tobacco, otherwise "pouch"; mg is mg/ml for a vape (2% is 20) and mg per pouch for pouches, or mg/g with per_gram true if only that is printed; ml is the total liquid; count is how many are in the pack; disposable is true only for a single-use vape that can't be refilled or recharged. Use null for anything not printed on the pack.` });
     const text = await claude({ max: 1500, messages: [{ role: 'user', content }] });
     const j = parseJSON(text);
     if (j && j.kind === 'nicotine') {
@@ -812,7 +839,7 @@ async function readLabel() {
     if (j && j.kind === 'other') throw new Error("That doesn't look like food, a vape, a pouch or tobacco.");
     if (!j || (!j.ingredients && !Object.values(j.per100 || {}).some(v => v != null))) throw new Error("Couldn't find an ingredients list. Try a closer, flatter photo.");
     const n = {}; Object.entries(j.per100 || {}).forEach(([k, v]) => { if (v != null && isFinite(+v)) n[k] = +v; });
-    const P = LC.normalise({ code: photoCode, product_name: j.product || (photoBase && photoBase.name) || 'Your product', brands: j.brand || (photoBase && photoBase.brand) || '', quantity: j.quantity || '', ingredients_text: j.ingredients || '', nutriments: n, categories_hierarchy: j.drink ? ['en:beverages'] : [], src: 'photo' });
+    const P = LC.normalise({ code: photoCode, product_name: j.product || (photoBase && photoBase.name) || 'Your product', brands: j.brand || (photoBase && photoBase.brand) || '', quantity: j.quantity || '', ingredients_text: j.ingredients || '', origins: j.origin || '', nutriments: n, categories_hierarchy: j.drink ? ['en:beverages'] : [], src: 'photo' });
     closeSheet(); openProduct(P);
   } catch (e) {
     if ($('#phGo')) { btn.disabled = false; btn.textContent = 'Try again'; $('#phErr').textContent = e.message && !/^[a-z]+$/.test(e.message) ? e.message : claudeErr(e); $('#phErr').style.color = 'var(--ox)'; }
@@ -973,6 +1000,7 @@ function demo() {
   const N = NIC.make(LC.normalise({ code: '5000000000003', product_name: 'Cool mint pouches', brands: 'Sample', src: 'manual' }), 'pouch', { mg: 14, count: 20, flavour: 'Cool mint' });
   history.splice(1, 0, { P: V, at: Date.now() - 3600e3 });
   if (DEMO === 'demo-vape' || DEMO === 'demo-pouch') { const Q = DEMO === 'demo-vape' ? V : N; showTab('scan'); stack = [{ P: Q, at: Date.now() }]; showProductShell(); renderProduct(Q, Date.now()); return; }
+  if (DEMO === 'demo-natural') { const C = LC.normalise({ code: '5000000000004', product_name: 'Mature cheddar', brands: 'Sample', quantity: '350 g', ingredients_text: "Pasteurised British cows' milk, salt, starter cultures, vegetarian rennet", nova_group: 3, origins_tags: ['en:united-kingdom'], emb_codes: 'UK DY001 EC', labels_tags: ['en:red-tractor'], nutriments: { fat_100g: 34.9, 'saturated-fat_100g': 21.7, salt_100g: 1.8, sugars_100g: 0.1, proteins_100g: 25.4, 'energy-kcal_100g': 416 }, categories_hierarchy: ['en:dairies', 'en:cheeses'] }); showTab('scan'); stack = [{ P: C, at: Date.now() }]; showProductShell(); renderProduct(C, Date.now()); return; }
   if (DEMO === 'demo-notfound') { showTab('scan'); renderNotFound('5012345678900'); return; }
   if (DEMO === 'demo-scan') { showTab('scan'); return; }
   if (DEMO === 'demo-photo') { showTab('scan'); showPhotoMode(); return; }

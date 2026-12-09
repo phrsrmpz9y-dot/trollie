@@ -369,6 +369,46 @@ const NUT = [
   ['fat_100g', 'Fat', 'g', [3, 17.5], [1.5, 8.75], [2, 6]]
 ];
 
+/* ---------- where it's from & how natural it is ---------- */
+const COUNTRY = { uk: 'UK', gb: 'UK', ie: 'Ireland', fr: 'France', de: 'Germany', es: 'Spain', it: 'Italy', nl: 'Netherlands', be: 'Belgium', pl: 'Poland', dk: 'Denmark', pt: 'Portugal', gr: 'Greece', el: 'Greece', at: 'Austria', se: 'Sweden', fi: 'Finland', ch: 'Switzerland', no: 'Norway', cz: 'Czechia', hu: 'Hungary', ro: 'Romania', lt: 'Lithuania', lv: 'Latvia', ee: 'Estonia', us: 'USA', ca: 'Canada', nz: 'New Zealand', au: 'Australia', th: 'Thailand', cn: 'China', in: 'India', br: 'Brazil', ar: 'Argentina', za: 'South Africa', tr: 'Turkey' };
+const UKISH = /^(uk|united kingdom|great britain|britain|british|england|english|scotland|scottish|wales|welsh|northern ireland|northern irish|cornwall|cornish|yorkshire)$/i;
+const prettyTag = t => { let s = String(t).replace(/^[a-z]{2}:/, '').replace(/-/g, ' '); s = s.replace(/\b\w/g, c => c.toUpperCase()); return /^United Kingdom$/i.test(s) ? 'UK' : s.replace(/\bOf\b/g, 'of').replace(/\bAnd\b/g, 'and').replace(/^European Union$/, 'EU').replace(/^Non European Union$/, 'Outside the EU'); };
+const FARMING = [
+  [/grass[- ]?fed|pasture[- ]?fed|pasture[- ]?raised|pasture for life/i, 'Grass-fed'],
+  [/free[- ]?range/i, 'Free-range'],
+  [/outdoor[- ]?(bred|reared|raised)/i, 'Outdoor-reared'],
+  [/wild[- ]?(caught|salmon|fish|venison|game)|\bmsc\b|marine stewardship/i, 'Wild-caught'],
+  [/\braw milk\b|unpasteuri[sz]ed/i, 'Raw milk'],
+  [/organic|\bbio\b|soil association/i, 'Organic'],
+  [/rspca|red tractor/i, 'Farm-assured']
+];
+const ANIMAL_ING = /\b(butter|cream|ghee|lard|tallow|dripping|suet|beef|pork|lamb|mutton|veal|venison|goat|chicken|turkey|duck|goose|bacon|ham|liver|bone marrow|beef fat|pork fat|duck fat|goose fat|milk ?fat|whole ?milk|milk|cheese|yogh?urt|kefir|eggs?|egg yolks?|salmon|mackerel|sardines?|anchov(?:y|ies)|herring|tuna|trout|cod|haddock|prawns?|mussels?)\b/i;
+const ANIMAL_CAT = /^en:(meats?|beef|pork|lamb|poultry|chickens?|dairies|dairy|cheeses?|butters?|milks?|whole-milks?|yogurts?|creams?|eggs|fishes|fish|seafood|animal-fats|lards?|ghee|offals?|bacon)/;
+const BAD_FAT = /\b(vegetable (oils?|fats?)|margarine|shortening|palm|hydrogenated|interesterified|rapeseed|sunflower|soya oil|soybean oil|corn oil|cottonseed)\b/i;
+
+/* Where the product (or its main ingredients) comes from, from the database's fields and the label itself */
+function provenance(P, body) {
+  const from = [], seen = new Set();
+  const add = (x, why) => { x = String(x || '').trim().replace(/[.;]+$/, ''); if (!x || x.length > 60) return; const k = x.toLowerCase(); if (seen.has(k)) return; seen.add(k); from.push({ x, why }); };
+  (P.originTags || []).forEach(t => add(prettyTag(t)));
+  if (!(P.originTags || []).length) String(P.origins || '').split(/[,;]/).forEach(o => add(o.replace(/^(origin( of [^:]+)?|produced in|product of|made in|from)\s*:?\s*/i, '')));
+  // the label often says it outright: "British pork (95%)", "Produced in the UK", "Origin: Ireland"
+  const said = [];
+  const t = String(body || '') + ' ' + String(P.ing || '');
+  for (const m of t.matchAll(/\b(British|English|Scottish|Welsh|Irish|Cornish|Yorkshire)\s+([a-z]{3,20}(?:['’]?\s+(?:milk|cream|mince|steak|fillets?|breast|thighs?|eggs?|butter|cheese))?)(?![a-z])/gi)) if (!/^(and|or|with|from|the|breakfast|style|recipe|tea|mustard)\b/i.test(m[2])) said.push(cap(m[1].toLowerCase()) + ' ' + m[2].toLowerCase().replace(/\s+/g, ' '));
+  const outright = /\b(?:produced|grown|reared|farmed|caught|made|packed) in (?:the )?([A-Z][A-Za-z ]{1,24}?)(?=[,;.)]|\s(?:and|from|using)|$)|\b(?:product|produce) of (?:the )?([A-Z][A-Za-z ]{1,24}?)(?=[,;.)]|$)|\borigin\s*:\s*([A-Z][A-Za-z ,]{1,40}?)(?=[;.)]|$)/g;
+  for (const m of t.matchAll(outright)) add((m[1] || m[2] || m[3]).replace(/^United Kingdom$/i, 'UK'));
+  const em = /^\s*(UK|GB|[A-Z]{2})\s+([A-Z0-9]{2,8})(?:\s+EC|\s+CE|\s+EG|\s+EF)?/.exec(String(P.emb || '').split(',')[0]);
+  const packed = em ? (COUNTRY[em[1].toLowerCase()] || em[1]) : '';
+  const made = String(P.made || '').split(',').map(x => x.trim()).filter(Boolean).slice(0, 2).join(', ');
+  const tag = (P.labels || []).join(' ').replace(/en:|-/g, ' ');
+  const british = from.some(f => UKISH.test(f.x)) || said.some(x => /^(British|English|Scottish|Welsh|Cornish|Yorkshire)\b/.test(x)) || /\b(british|red tractor|made in (the )?uk|produced in (the )?uk|scottish|welsh)\b/.test(tag);
+  const farming = [];
+  const ftext = tag + ' ' + t;
+  for (const [rx, label] of FARMING) if (rx.test(ftext) && !farming.includes(label)) farming.push(label);
+  return { from: from.map(f => f.x).slice(0, 5), said: [...new Set(said)].slice(0, 4), made, packed, packCode: em ? em[2] : '', british, farming, known: !!(from.length || said.length || made || packed || british) };
+}
+
 /* ---------- scoring ---------- */
 function normalise(p) {
   p = p || {};
@@ -390,6 +430,10 @@ function normalise(p) {
     traces: p.traces_tags || [],
     analysis: p.ingredients_analysis_tags || [],
     seedTag: (p.ingredients_tags || []).some(t => SEED_TAG.test(t)) || undefined,
+    origins: [p.origins, p.origin_en || p.origin].filter(Boolean).join('; '),
+    originTags: p.origins_tags || [],
+    made: p.manufacturing_places || '',
+    emb: p.emb_codes || '',
     src: p.src || 'off'
   };
 }
@@ -431,6 +475,15 @@ function analyse(P, prefs) {
     const p = Math.max(0, Math.min(want, 50 - libPen)); libPen += p;
     if (f.tier > 0) hits.push({ p, sev: f.tier + 1, label: f.title, short: f.title, why: f.concern, lib: f });
   }
+  // processing: the database's NOVA group, or worse if the ingredients give it away
+  const ultra = P.nova === 4 || addList.some(cosmetic) || flags.some(f => f.kind === 'upf' || f.title === 'Glucose syrups');
+  // fat from meat, fish, eggs and dairy that hasn't been tampered with isn't held against it
+  const notAnimal = /\b(cocoa|shea|peanut|nut|almond|cashew|coconut|oat|soya|soy|rice|apple|body) (butter|milk|cream|drink)s?\b|cream of tartar|egg ?plants?|eggless/gi;
+  const animal = rows.some(r => ANIMAL_ING.test(r.text.replace(notAnimal, ' '))) || P.cats.some(c => ANIMAL_CAT.test(c));
+  const sweetTop = rows.slice(0, 3).some(r => r.d.sugar);
+  const badFat = lib.has(SEED_I) || P.seedTag || seedBottle || flags.some(f => /Palm|Hydrogenated|Interesterified|Mechanically/.test(f.title)) || BAD_FAT.test(body);
+  const naturalFat = animal && !ultra && !badFat && !sweetTop && !addList.some(a => a.tier >= 2);
+  let fatWaived = null;
   // nutrition
   const drink = P.cats.some(c => /^en:(beverages|drinks|sodas|soft-drinks|juices|waters)/.test(c)) && !P.cats.some(c => /milks?$|yogurt|soups/.test(c));
   const nut = [];
@@ -442,6 +495,7 @@ function analyse(P, prefs) {
     const th = drink ? bev : food;
     const lv = v > th[1] ? 2 : v > th[0] ? 1 : 0;
     nut.push({ key: k, label, v, unit, lv });
+    if (lv && naturalFat && /fat/.test(k)) { fatWaived = fatWaived || { v: num(P.n['fat_100g']) ?? v, sat: num(P.n['saturated-fat_100g']) }; continue; }
     if (lv) hits.push({ p: pen[lv - 1], sev: lv === 2 ? 4 : 2, label: (lv === 2 ? 'High ' : 'Medium ') + label.toLowerCase(), short: label + ' ' + fmt(v) + unit + ', ' + (lv === 2 ? 'high' : 'medium'), why: fmt(v) + unit + ' per 100' + (drink ? 'ml' : 'g') + (lv === 2 ? ', over the UK "high" threshold.' : '.') });
   }
   const kcal = num(P.n['energy-kcal_100g']), fibre = num(P.n['fiber_100g']), protein = num(P.n['proteins_100g']);
@@ -457,10 +511,14 @@ function analyse(P, prefs) {
   } else if (sugars.size >= 3) {
     hits.push({ p: 4, sev: 2, label: sugars.size + ' kinds of added sugar', why: cap([...sugars].join(', ')) + '. Spreading sugar across names hides how much there is.' });
   }
-  // processing: the database's NOVA group, or worse if the ingredients give it away
-  const ultra = P.nova === 4 || addList.some(cosmetic) || flags.some(f => f.kind === 'upf' || f.title === 'Glucose syrups');
   const processed = !ultra && (P.nova ? P.nova === 3 : top.length > 1 && (codes.size > 0 || sugars.size > 0 || lib.size > 0 || /\bsalt\b/i.test(body)));
+  // how natural: straight from the source, made the old way from real ingredients, or not
+  const cleanAdds = !addList.some(a => a.tier !== 0), cleanLib = !flags.some(f => f.tier > 0 && f.kind !== 'info');
+  const source = !ultra && cleanAdds && cleanLib && !badFat && (P.nova === 1 || (!P.nova && top.length === 1)) && (top.length <= 2);
+  const traditional = processed && cleanAdds && cleanLib && !badFat && !sweetTop && top.length > 0 && top.length <= 8 && sugars.size <= 1;
+  const nature = ultra ? 'ultra' : source ? 'source' : traditional ? 'traditional' : processed ? 'processed' : (top.length || P.nova) ? 'natural' : '';
   if (ultra) hits.push({ p: 60, sev: 4, label: 'Ultra-processed', short: 'Ultra-processed', why: 'Made with industrial ingredients or additives rather than just whole foods.' });
+  else if (traditional) hits.push({ p: 8, sev: 2, label: 'Traditionally made', short: 'Traditionally made', why: 'Processed the old way, from a few real ingredients (like salt, cultures or yeast) and nothing industrial.' });
   else if (processed) hits.push({ p: 25, sev: 3, label: 'Processed', short: 'Processed', why: 'Whole foods with added salt, sugar, oil or preservatives.' });
   if (top.length > 25) hits.push({ p: 8, sev: 2, label: top.length + ' ingredients', why: 'Very long lists usually mean heavy processing.' });
   else if (top.length > 15) hits.push({ p: 4, sev: 2, label: top.length + ' ingredients', why: 'Long lists usually mean more processing.' });
@@ -468,8 +526,13 @@ function analyse(P, prefs) {
   const goods = [];
   if (fibre != null && fibre >= 6) goods.push({ p: 5, label: 'High fibre', why: fmt(fibre) + 'g per 100g.' });
   else if (fibre != null && fibre >= 3) goods.push({ p: 2, label: 'Source of fibre', why: fmt(fibre) + 'g per 100g.' });
-  if (P.labels.some(l => /organic|bio$/.test(l))) goods.push({ p: 4, label: 'Organic', why: 'Grown without synthetic pesticides; fewer additives allowed.' });
+  if (P.labels.some(l => /organic|bio$/.test(l)) || /\borganic\b/i.test(P.ing)) goods.push({ p: 4, label: 'Organic', why: 'Grown without synthetic pesticides; fewer additives allowed.' });
   if (top.length && top.length <= 3 && !codes.size) goods.push({ p: 0, label: 'Short ingredient list', why: top.length + (top.length > 1 ? ' ingredients.' : ' ingredient.') });
+  if (nature === 'source') goods.push({ p: 8, label: 'Straight from source', why: 'A whole food as it comes, with nothing done to it beyond cleaning, cutting, chilling or drying.' });
+  const prov = provenance(P, body);
+  const farmGood = prov.farming.filter(f => f !== 'Organic' && f !== 'Farm-assured');
+  if (farmGood.length) goods.push({ p: Math.min(6, 3 * farmGood.length), label: farmGood.join(', '), why: 'Raised or produced closer to how nature intended.' });
+  if (prov.british) goods.push({ p: 3, label: 'British', why: 'Produced in the UK: shorter supply chain, UK farm standards.' });
 
   hits.sort((a, b) => b.p - a.p);
   if (ultra || lib.has(SEED_I)) goods.forEach(g => { g.p = 0; }); // no buying back points
@@ -478,7 +541,7 @@ function analyse(P, prefs) {
 
   // no ingredients and no processing level means there's nothing to judge it on
   const judged = top.length > 0 || P.nova > 0 || codes.size > 0 || seedBottle;
-  const proc = ultra ? 'Ultra-processed' : processed ? 'Processed' : P.nova === 2 ? 'Culinary ingredient' : judged ? 'Minimally processed' : '';
+  const proc = ultra ? 'Ultra-processed' : nature === 'source' ? 'Straight from source' : traditional ? 'Traditionally made' : processed ? 'Processed' : P.nova === 2 ? 'Culinary ingredient' : judged ? 'Minimally processed' : '';
 
   // preferences
   const warn = [];
@@ -495,7 +558,7 @@ function analyse(P, prefs) {
     else if (maybe) warn.push(label.replace('Contains', 'May contain').replace('Not ', 'May not be '));
   }
 
-  return { score, hits, goods, adds: addList, flags, rows, nut, drink, proc, ultra, seed: lib.has(SEED_I), judged, warn, sugars: [...sugars], count: top.length };
+  return { score, hits, goods, adds: addList, flags, rows, nut, drink, proc, ultra, seed: lib.has(SEED_I), judged, warn, sugars: [...sugars], count: top.length, nature, prov, naturalFat, animal, fatWaived };
 }
 
 function grade(s) {
@@ -509,5 +572,5 @@ function num(v) { const n = parseFloat(v); return isFinite(n) ? n : null; }
 function fmt(v) { return v >= 100 ? String(Math.round(v)) : String(Math.round(v * 10) / 10); }
 function cap(s) { s = String(s || ''); return s.charAt(0).toUpperCase() + s.slice(1); }
 
-G.LC = { ADD, LIB, PREF_LABELS, normalise, analyse, grade, detect, cleanIngredients, splitTop, fmt, cap };
+G.LC = { ADD, LIB, PREF_LABELS, normalise, analyse, grade, detect, cleanIngredients, splitTop, fmt, cap, provenance };
 })(typeof window !== 'undefined' ? window : globalThis);
