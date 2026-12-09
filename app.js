@@ -391,7 +391,7 @@ function showProductShell() {
 }
 function closeProduct(instant) {
   const pv = $('#product'); stack = [];
-  const done = () => { pv.hidden = true; pv.classList.remove('leaving'); $('#productBody').innerHTML = ''; document.body.classList.toggle('on-scan', currentTab === 'scan'); syncChrome(); if (currentTab === 'scan') { renderRecent(); resumeScan(); } };
+  const done = () => { pv.hidden = true; pv.classList.remove('leaving'); $('#productBody').innerHTML = ''; document.body.classList.toggle('on-scan', currentTab === 'scan'); syncChrome(); if (currentTab === 'scan') { renderRecent(); resumeScan(); } applyUpdate(); };
   if (instant) done(); else { pv.classList.add('leaving'); setTimeout(done, 230); }
 }
 $('#back').addEventListener('click', () => {
@@ -982,7 +982,35 @@ $('#howScore').addEventListener('click', () => {
 });
 
 /* ---------- start ---------- */
-if ('serviceWorker' in navigator && location.protocol === 'https:' && !DEMO) navigator.serviceWorker.register('sw.js').catch(() => {});
+/* Updates: an installed iPhone app resumes instead of reloading, so check for a new version whenever it comes back to the front
+   and reload into it. Bump VERSION here and in version.json together on every release. */
+const VERSION = '1.2';
+$('#appVersion').textContent = VERSION;
+let updateReady = false;
+// reload at most once every two minutes for the same new version, so a slow server can never cause a reload loop
+const applyUpdate = () => {
+  if (!updateReady || productOpen() || !$('#scrim').hidden) return;
+  const last = store.get('reloadFor', {});
+  if (last.v === updateReady && Date.now() - last.at < 120000) return;
+  store.set('reloadFor', { v: updateReady, at: Date.now() });
+  location.reload();
+};
+async function checkUpdate() {
+  if (DEMO || location.protocol !== 'https:') return;
+  try {
+    const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
+    const j = await r.json();
+    if (j.version && j.version !== VERSION) {
+      updateReady = j.version;
+      const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+      if (reg) await reg.update().catch(() => {});
+      applyUpdate();
+    }
+  } catch (e) {}
+}
+if ('serviceWorker' in navigator && location.protocol === 'https:' && !DEMO) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
+checkUpdate();
 window.addEventListener('pageshow', () => { if (currentTab === 'scan' && !productOpen() && !document.hidden) enterScan(); });
 
 /* demo screens (only with #demo… in the address, for previews) */
