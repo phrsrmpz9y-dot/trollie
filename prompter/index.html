@@ -304,10 +304,11 @@ function layout(){
   y=targetY();paint();
 }
 const nextWi=()=>M.length?(p+1<M.length?M[p+1].wi:W.length):0;
-function lineY(l){l=Math.max(0,Math.min(lineTop.length-1,l));const s=W[lineStart[l]];return lineTop[l]+(s?s.offsetHeight/2:0)-S.rl/100*H}
-function targetY(){if(!W.length)return 0;const nw=Math.min(nextWi(),W.length-1);return lineY(lineOf[nw])}
+const mid=i=>{const s=W[i];return s?s.offsetTop+s.offsetHeight/2:0};
+function lineY(l){l=Math.max(0,Math.min(lineStart.length-1,l));return mid(lineStart[l])-S.rl/100*H}
+function targetY(){if(!W.length)return 0;return mid(Math.min(nextWi(),W.length-1))-S.rl/100*H}
 function mBefore(wi){let lo=0,hi=M.length-1,r=-1;while(lo<=hi){const m=(lo+hi)>>1;if(M[m].wi<wi){r=m;lo=m+1}else hi=m-1}return r}
-function lineAtY(){const c=y+S.rl/100*H;let best=0,bd=1e9;for(let l=0;l<lineTop.length;l++){const s=W[lineStart[l]];const d=Math.abs(lineTop[l]+s.offsetHeight/2-c);if(d<bd){bd=d;best=l}else if(lineTop[l]>c)break}return best}
+function lineAtY(){const c=y+S.rl/100*H;let best=0,bd=1e9;for(let l=0;l<lineStart.length;l++){const m=mid(lineStart[l]);const d=Math.abs(m-c);if(d<bd){bd=d;best=l}else if(m>c)break}return best}
 function syncFromY(){if(!lineTop.length)return;const np=mBefore(lineStart[lineAtY()]);if(np!==p){p=np;marks()}}
 function marks(force){
   const nw=nextWi();const a=force?0:Math.min(nw,shownNw),b=force?W.length-1:Math.max(nw,shownNw);
@@ -420,7 +421,7 @@ function play(){
 }
 function pause(){
   if(cdT){clearInterval(cdT);cdT=null;$('cd').hidden=true}
-  playing=false;stopMic();$('play').textContent='Start';unlockScreen();wake();
+  playing=false;stopMic();$('play').textContent='Start';wake();
 }
 $('play').addEventListener('click',()=>playing||cdT?pause():play());
 $('up').addEventListener('click',()=>moveLine(-1));
@@ -431,7 +432,7 @@ $('slow').addEventListener('click',()=>speed(-1));
 $('fast').addEventListener('click',()=>speed(1));
 $('set').addEventListener('click',()=>{fillSettings();$('sheet').hidden=false});
 $('setx').addEventListener('click',()=>$('sheet').hidden=true);
-$('back').addEventListener('click',()=>{pause();exitFs();$('pr').hidden=true;$('lib').hidden=false;$('sheet').hidden=true});
+$('back').addEventListener('click',()=>{pause();unlockScreen();exitFs();$('pr').hidden=true;$('lib').hidden=false;$('sheet').hidden=true});
 function note(t){$('msgt').textContent=t;$('msg').hidden=false;wake()}
 $('msgx').addEventListener('click',()=>$('msg').hidden=true);
 
@@ -443,15 +444,26 @@ $('fs').addEventListener('click',()=>{try{if(fsEl())exitFs();else{const r=reqFs.
 function exitFs(){try{if(fsEl())(document.exitFullscreen||document.webkitExitFullscreen).call(document)}catch{}}
 
 /* keep the screen awake */
-let lock=null;
-async function lockScreen(){try{lock=await navigator.wakeLock.request('screen')}catch{}}
-function unlockScreen(){try{lock&&lock.release()}catch{}lock=null}
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&playing)lockScreen()});
+let lock=null,keepOn=false;
+const nsv=document.createElement('video');
+nsv.src='nosleep.mp4';nsv.muted=true;nsv.loop=true;nsv.playsInline=true;
+for(const a of ['muted','playsinline','loop'])nsv.setAttribute(a,'');
+nsv.style.cssText='position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none';
+document.body.appendChild(nsv);
+function lockScreen(){
+  keepOn=true;
+  try{const r=nsv.play();r&&r.catch(()=>{})}catch{}
+  if(lock||!('wakeLock' in navigator))return;
+  navigator.wakeLock.request('screen').then(l=>{lock=l;l.addEventListener('release',()=>{lock=null;if(keepOn&&document.visibilityState==='visible')lockScreen()})}).catch(()=>{});
+}
+function unlockScreen(){keepOn=false;try{nsv.pause()}catch{}const l=lock;lock=null;try{l&&l.release()}catch{}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&keepOn)lockScreen()});
+setInterval(()=>{if(keepOn&&nsv.paused)lockScreen()},5000);
 
 /* hide controls while running */
 let calmT;
 function calmSoon(){clearTimeout(calmT);calmT=setTimeout(()=>{if(playing&&$('sheet').hidden)$('pr').classList.add('calm')},2500)}
-function wake(){$('pr').classList.remove('calm');if(playing)calmSoon()}
+function wake(){$('pr').classList.remove('calm');if(keepOn)lockScreen();if(playing)calmSoon()}
 $('bar').addEventListener('pointerdown',wake);$('dock').addEventListener('pointerdown',wake);
 
 /* drag, tap, wheel on the text */
@@ -481,12 +493,14 @@ document.addEventListener('keydown',e=>{
 
 /* ---------- open / close ---------- */
 function enterPrompter(){
+  lockScreen();
   $('lib').hidden=true;$('pr').hidden=false;$('msg').hidden=true;$('pr').classList.remove('calm');
   elapsed=0;$('clock').textContent='0:00';$('play').textContent='Start';
   build();setMode(S.mode);apply();
   if(document.fonts&&document.fonts.ready)document.fonts.ready.then(()=>requestAnimationFrame(layout));
 }
-new ResizeObserver(()=>layout()).observe(stage);
+const ro=new ResizeObserver(()=>layout());ro.observe(stage);ro.observe($('txt'));
+if(document.fonts)document.fonts.addEventListener('loadingdone',()=>requestAnimationFrame(layout));
 
 openScript(curId);
 }
